@@ -80,7 +80,7 @@ jobs:
           if [ -d data/.git ] && [ -f "$RUNNER_TEMP/build.log" ]; then
             cd data
             mkdir -p logs
-            { grep -E -m40 'error:|CMake Error|FAILED' "$RUNNER_TEMP/build.log"; echo ----; tail -n 200 "$RUNNER_TEMP/build.log"; } > logs/build.log
+            { grep -E -m40 'error:|CMake Error|FAILED' "$RUNNER_TEMP/build.log" || true; echo ----; tail -n 200 "$RUNNER_TEMP/build.log"; } > logs/build.log
             git add logs debug.keystore 2>/dev/null || git add logs
             git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -qm "Registro de compilacion $GITHUB_RUN_NUMBER"
             git push -q "https://x-access-token:$GH_TOKEN@github.com/$DATA_REPO" HEAD:main
