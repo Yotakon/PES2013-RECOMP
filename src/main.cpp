@@ -1,6 +1,7 @@
 // pes2013 - ReXGlue Recompiled Project
 
 #include <rex/app/title_app.h>
+#include <rex/logging/log_category.h>
 #include <rex/settings_registry.h>
 
 #include "generated/default/pes2013_init.h"
@@ -11,14 +12,34 @@ class Pes2013App : public rex::app::TitleApp {
 
 #ifdef __ANDROID__
  protected:
-  // Android starts the app with no command line: the game files live in a shared folder.
+  // Android starts the app with no command line: the game files and the optional settings file
+  // live in a shared folder.
   rex::Result<void> OnConfigure(rex::SettingsRegistry& settings) override {
-    REX_TRY_VOID(settings.SetText(rex::SettingLayer::kTitle, "title.game_root",
-                                  "/storage/emulated/0/PES2013"));
-    REX_TRY_VOID(settings.SetText(rex::SettingLayer::kTitle, "app.log_root",
-                                  "/storage/emulated/0/PES2013/logs"));
+    settings_ = &settings;
+    const auto set = [&](const char* name, const char* value) {
+      return settings.SetText(rex::SettingLayer::kTitle, name, value);
+    };
+    REX_TRY_VOID(set("title.game_root", "/storage/emulated/0/PES2013"));
+    REX_TRY_VOID(set("app.log_root", "/storage/emulated/0/PES2013/logs"));
+    REX_TRY_VOID(set("app.config_file", "/storage/emulated/0/PES2013/pes2013.toml"));
     return TitleApp::OnConfigure(settings);
   }
+
+  // The GPU settings exist only once the modules are loaded.
+  rex::Result<void> OnInit() override {
+    REX_TRY_VOID(TitleApp::OnInit());
+    // Show frames even while some pipelines are still being built, instead of a black screen.
+    const char* name = "gpu.vulkan.async_skip_incomplete_frames";
+    if (auto set = settings_->SetText(rex::SettingLayer::kTitle, name, "false"); !set) {
+      REXLOG_WARN("{}", set.error().GetDescription());
+    } else {
+      REXLOG_INFO("{} = false", name);
+    }
+    return rex::Ok();
+  }
+
+ private:
+  rex::SettingsRegistry* settings_ = nullptr;
 #endif
 };
 
