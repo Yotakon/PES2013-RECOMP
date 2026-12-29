@@ -1,5 +1,7 @@
 // pes2013 - ReXGlue Recompiled Project
 
+#include <cstdlib>
+
 #include <rex/app/title_app.h>
 #include <rex/logging/log_category.h>
 #include <rex/settings_registry.h>
@@ -16,6 +18,10 @@ class Pes2013App : public rex::app::TitleApp {
   // live in a shared folder.
   rex::Result<void> OnConfigure(rex::SettingsRegistry& settings) override {
     settings_ = &settings;
+    // The app may read its own system log: it keeps the abort message of an earlier crash.
+    std::system(
+        "mkdir -p /storage/emulated/0/PES2013/logs && "
+        "logcat -d -v threadtime -t 4000 > /storage/emulated/0/PES2013/logs/logcat.txt 2>&1");
     const auto set = [&](const char* name, const char* value) {
       return settings.SetText(rex::SettingLayer::kTitle, name, value);
     };

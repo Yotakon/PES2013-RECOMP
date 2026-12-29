@@ -46,7 +46,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}/sdk/out/install/android-arm64
-          key: rexglue-v0.16.0-android33-ndk${{ env.NDK }}
+          key: rexglue-v0.16.0-android33-ndk${{ env.NDK }}-${{ hashFiles('patches/*.patch') }}
       - name: SDK for Android 13
         if: steps.sdk.outputs.cache-hit != 'true'
         run: |
@@ -55,6 +55,7 @@ jobs:
             git clone --depth 1 --branch v0.16.0 --recurse-submodules --shallow-submodules \
               https://github.com/rexglue/rexglue-sdk "$RUNNER_TEMP/sdk"
             cd "$RUNNER_TEMP/sdk"
+            git apply "$GITHUB_WORKSPACE"/patches/*.patch
             cmake --preset android-arm64 -DANDROID_PLATFORM=android-33
             cmake --build out/build/android-arm64 --config Release --target install
           } >> "$RUNNER_TEMP/build.log" 2>&1
