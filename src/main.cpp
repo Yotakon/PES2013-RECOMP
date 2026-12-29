@@ -34,13 +34,6 @@ class Pes2013App : public rex::app::TitleApp {
   // The GPU settings exist only once the modules are loaded.
   rex::Result<void> OnInit() override {
     REX_TRY_VOID(TitleApp::OnInit());
-    // Show frames even while some pipelines are still being built, instead of a black screen.
-    const char* name = "gpu.vulkan.async_skip_incomplete_frames";
-    if (auto set = settings_->SetText(rex::SettingLayer::kTitle, name, "false"); !set) {
-      REXLOG_WARN("{}", set.error().GetDescription());
-    } else {
-      REXLOG_INFO("{} = false", name);
-    }
     // Diagnostic build: also copy resolved frames to guest memory so they can be inspected.
     if (auto set = settings_->SetText(rex::SettingLayer::kTitle, "gpu.vulkan.readback_resolve",
                                       "true");

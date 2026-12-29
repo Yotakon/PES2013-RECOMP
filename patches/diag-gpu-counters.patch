@@ -1,8 +1,19 @@
 diff --git a/src/gpu/xenos/vulkan/command_processor.cpp b/src/gpu/xenos/vulkan/command_processor.cpp
-index 4b9aaf2..21a82e6 100644
+index 4b9aaf2..6aadd85 100644
 --- a/src/gpu/xenos/vulkan/command_processor.cpp
 +++ b/src/gpu/xenos/vulkan/command_processor.cpp
-@@ -269,6 +269,11 @@ const VkDescriptorPoolSize VulkanCommandProcessor::kDescriptorPoolSizeTextures[2
+@@ -9,6 +9,10 @@
+  * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+  */
+ 
++#include <algorithm>
++#include <map>
++#include <utility>
++#include <vector>
+ #include <algorithm>
+ #include <array>
+ #include <bit>
+@@ -269,6 +273,11 @@ const VkDescriptorPoolSize VulkanCommandProcessor::kDescriptorPoolSizeTextures[2
      {VK_DESCRIPTOR_TYPE_SAMPLER, kLinkedTypeDescriptorPoolSetCount},
  };
  
@@ -14,7 +25,7 @@ index 4b9aaf2..21a82e6 100644
  VulkanCommandProcessor::VulkanCommandProcessor(VulkanXenosGraphicsDriver* graphics_system,
                                                 const TitleInfo& info, IPhysicalMemory& memory,
                                                 IPhysicalWriteWatch& watch,
-@@ -1843,8 +1848,31 @@ void VulkanCommandProcessor::OnGammaRampPWLValueWritten() {
+@@ -1843,8 +1852,38 @@ void VulkanCommandProcessor::OnGammaRampPWLValueWritten() {
    gamma_ramp_pwl_current_frame_ = UINT32_MAX;
  }
  
@@ -27,27 +38,34 @@ index 4b9aaf2..21a82e6 100644
 +                diag_draws, diag_skipped, diag_copies, frontbuffer_width, frontbuffer_height);
 +    // With gpu.vulkan.readback_resolve the resolved frame is also in guest memory. Count the pixels
 +    // that are neither empty nor plain black, whatever the tiling of the surface.
-+    const size_t pixels = size_t(frontbuffer_width) * frontbuffer_height;
-+    unsigned long long lit = 0;
++    // Raw contents of the first width * height words of the frontbuffer in guest memory.
++    const size_t words_read = size_t(frontbuffer_width) * frontbuffer_height;
 +    auto span = physical_memory_.GetReadOnlyPhysicalSpan(
-+        PhysicalRange{frontbuffer_ptr & 0x1FFFFFFF, u32(pixels * sizeof(uint32_t))});
-+    if (span) {
-+      const auto* words = reinterpret_cast<const uint32_t*>(span->data());
-+      for (size_t i = 0; i < pixels; ++i) {
-+        const uint32_t v = words[i];
-+        lit +=
-+            v != 0 && v != 0xFF000000u && v != 0x000000FFu && v != 0x000000C0u && v != 0xC0000000u;
-+      }
-+    } else {
++        PhysicalRange{frontbuffer_ptr & 0x1FFFFFFF, u32(words_read * sizeof(uint32_t))});
++    if (!span) {
 +      REXGPU_WARN("diag: cannot read the frontbuffer: {}", span.error().GetDescription());
++    } else {
++      const auto* words = reinterpret_cast<const uint32_t*>(span->data());
++      std::map<uint32_t, size_t> counts;
++      for (size_t i = 0; i < words_read; ++i) {
++        ++counts[words[i]];
++      }
++      std::vector<std::pair<size_t, uint32_t>> top;
++      for (const auto& [value, count] : counts) {
++        top.emplace_back(count, value);
++      }
++      std::sort(top.rbegin(), top.rend());
++      REXGPU_INFO("diag: frontbuffer address={:08X} words={} distinct_values={}", frontbuffer_ptr,
++                  words_read, top.size());
++      for (size_t i = 0; i < top.size() && i < 4; ++i) {
++        REXGPU_INFO("diag:   value={:08X} count={}", top[i].second, top[i].first);
++      }
 +    }
-+    REXGPU_INFO("diag: frontbuffer address={:08X} lit_pixels={} of {}", frontbuffer_ptr, lit,
-+                pixels);
 +  }
    REX_PROFILE_SCOPE("Swap");
    REX_PROFILE_PLOT_F64("GPU busy time (ms)", gpu_profile_zones_->TakeBusyMilliseconds());
    vertex_buffers_in_sync_[0] = 0;
-@@ -3123,6 +3151,7 @@ Shader* VulkanCommandProcessor::LoadShader(xenos::ShaderType shader_type,
+@@ -3123,6 +3162,7 @@ Shader* VulkanCommandProcessor::LoadShader(xenos::ShaderType shader_type,
  
  bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, u32 index_count,
                                         IndexBuffer* index_buffer_info, bool major_mode_explicit) {
@@ -55,7 +73,7 @@ index 4b9aaf2..21a82e6 100644
    const xenos::RegisterFile& regs = *register_file_;
    auto draw_fail = [&](const char* stage) {
      auto vgt_draw_initiator = regs.Get<xenos::reg::VGT_DRAW_INITIATOR>();
-@@ -3397,6 +3426,7 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, u32 index
+@@ -3397,6 +3437,7 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, u32 index
                                                  &pipeline_is_placeholder);
    if (pipeline_is_placeholder) {
      REX_PERF_INC("async_placeholder_draws_skipped");
@@ -63,7 +81,7 @@ index 4b9aaf2..21a82e6 100644
      frame_used_async_placeholder_pipeline_ = true;
      return true;
    }
-@@ -3905,6 +3935,7 @@ void VulkanCommandProcessor::OnFetchCacheInvalidate() {
+@@ -3905,6 +3946,7 @@ void VulkanCommandProcessor::OnFetchCacheInvalidate() {
  }
  
  bool VulkanCommandProcessor::IssueCopy() {
