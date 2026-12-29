@@ -41,6 +41,12 @@ class Pes2013App : public rex::app::TitleApp {
     } else {
       REXLOG_INFO("{} = false", name);
     }
+    // Diagnostic build: also copy resolved frames to guest memory so they can be inspected.
+    if (auto set = settings_->SetText(rex::SettingLayer::kTitle, "gpu.vulkan.readback_resolve",
+                                      "true");
+        !set) {
+      REXLOG_WARN("{}", set.error().GetDescription());
+    }
     return rex::Ok();
   }
 
