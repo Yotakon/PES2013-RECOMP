@@ -61,7 +61,7 @@ jobs:
           export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/$NDK"
           mkdir -p assets && cp data/assets/default.xex assets/
           {
-            cmake -S . -B out/android -G "Ninja Multi-Config" \
+            cmake -S . -B out/android -G "Ninja Multi-Config" -DCMAKE_CONFIGURATION_TYPES=Release \
               -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" \
               -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-33 -DANDROID_STL=c++_shared \
               -Drexglue_DIR="$RUNNER_TEMP/sdk/out/install/android-arm64/lib/cmake/rexglue"
