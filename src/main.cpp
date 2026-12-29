@@ -20,12 +20,12 @@ class Pes2013App : public rex::app::TitleApp {
     settings_ = &settings;
     // The app may read its own system log: it keeps the abort message of an earlier crash.
     std::system(
-        "mkdir -p /storage/emulated/0/PES2013/logs && "
+        "mkdir -p /storage/emulated/0/PES2013/logs /storage/emulated/0/PES2013/game && "
         "logcat -d -v threadtime -t 4000 > /storage/emulated/0/PES2013/logs/logcat.txt 2>&1");
     const auto set = [&](const char* name, const char* value) {
       return settings.SetText(rex::SettingLayer::kTitle, name, value);
     };
-    REX_TRY_VOID(set("title.game_root", "/storage/emulated/0/PES2013"));
+    REX_TRY_VOID(set("title.game_root", "/storage/emulated/0/PES2013/game"));
     REX_TRY_VOID(set("app.log_root", "/storage/emulated/0/PES2013/logs"));
     REX_TRY_VOID(set("app.config_file", "/storage/emulated/0/PES2013/pes2013.toml"));
     return TitleApp::OnConfigure(settings);
