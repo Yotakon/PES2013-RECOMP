@@ -1,0 +1,90 @@
+name: android
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.build-trigger']
+permissions:
+  contents: read
+concurrency:
+  group: android
+  cancel-in-progress: true
+env:
+  DATA_REPO: ${{ github.repository_owner }}/PES2013-RECOMP-DATA
+  NDK: 29.0.14206865
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ env.DATA_REPO }}
+          token: ${{ secrets.DATA_TOKEN }}
+          path: data
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: '17'}
+      # Build output can quote recompiled code, so it goes to a file kept in the private repo.
+      - name: Tools
+        run: |
+          {
+            sudo apt-get update
+            sudo apt-get install -y clang-20 lld-20 g++-13 libstdc++-13-dev cmake ninja-build zip \
+              libgtk-3-dev libx11-xcb-dev libxss-dev libwayland-dev libwayland-bin wayland-protocols \
+              libxkbcommon-dev libdecor-0-dev libasound2-dev libpulse-dev libpipewire-0.3-dev
+            sudo update-alternatives --install /usr/bin/clang clang /usr/bin/clang-20 200
+            sudo update-alternatives --install /usr/bin/clang++ clang++ /usr/bin/clang++-20 200
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+              "ndk;$NDK" "platforms;android-33" "build-tools;34.0.0"
+          } > "$RUNNER_TEMP/build.log" 2>&1
+      - name: SDK for Android 13
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/$NDK"
+          {
+            git clone --depth 1 --branch v0.16.0 --recurse-submodules --shallow-submodules \
+              https://github.com/rexglue/rexglue-sdk "$RUNNER_TEMP/sdk"
+            cd "$RUNNER_TEMP/sdk"
+            cmake --preset android-arm64 -DANDROID_PLATFORM=android-33
+            cmake --build out/build/android-arm64 --config Release --target install
+          } >> "$RUNNER_TEMP/build.log" 2>&1
+      - name: Debug key (kept so updates install over the previous APK)
+        run: |
+          mkdir -p ~/.android
+          if [ ! -f data/debug.keystore ]; then
+            keytool -genkeypair -keystore data/debug.keystore -storetype PKCS12 -storepass android \
+              -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US" >> "$RUNNER_TEMP/build.log" 2>&1
+          fi
+          cp data/debug.keystore ~/.android/debug.keystore
+      - name: APK
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/$NDK"
+          mkdir -p assets && cp data/assets/default.xex assets/
+          {
+            cmake -S . -B out/android -G "Ninja Multi-Config" \
+              -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" \
+              -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-33 -DANDROID_STL=c++_shared \
+              -Drexglue_DIR="$RUNNER_TEMP/sdk/out/install/android-arm64/lib/cmake/rexglue"
+            cmake --build out/android --config Release --target pes2013_android
+          } >> "$RUNNER_TEMP/build.log" 2>&1
+      - name: Send result to the private repo
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.DATA_TOKEN }}
+        run: |
+          APK=out/android/pes2013_android/Release/pes2013_android.apk
+          if [ -f "$APK" ]; then
+            gh release create "build-$GITHUB_RUN_NUMBER" "$APK" -R "$DATA_REPO" \
+              --title "APK $GITHUB_RUN_NUMBER" --notes "Android 13+" > /dev/null
+          fi
+          if [ -d data/.git ] && [ -f "$RUNNER_TEMP/build.log" ]; then
+            cd data
+            mkdir -p logs
+            { grep -E -m40 'error:|CMake Error|FAILED' "$RUNNER_TEMP/build.log"; echo ----; tail -n 200 "$RUNNER_TEMP/build.log"; } > logs/build.log
+            git add logs debug.keystore 2>/dev/null || git add logs
+            git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -qm "Registro de compilacion $GITHUB_RUN_NUMBER"
+            git push -q "https://x-access-token:$GH_TOKEN@github.com/$DATA_REPO" HEAD:main
+          fi
