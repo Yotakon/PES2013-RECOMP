@@ -1,5 +1,10 @@
 # Versiones
 
+## 1.8
+
+- El registro de rendimiento guarda cuánto tarda la GPU en cada pasada de dibujo (logs/passes.csv).
+- Nueva opción "Prueba de píxeles" en Configuraciones (apagada por defecto): la imagen se oscurece unos segundos cada cierto tiempo para medir cuánto cuesta pintar los píxeles.
+
 ## 1.7
 
 - Nueva pantalla "Controles" en Configuraciones para reasignar los botones del mando.
