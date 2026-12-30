@@ -6,7 +6,8 @@ Este repositorio no contiene archivos del juego. Cada persona usa su propia copi
 
 ## Instalar
 1. Instala el APK y concede *Acceso a todos los archivos* a la app.
-2. Copia el juego **descomprimido** a `/storage/emulated/0/PES2013`: `default.xex`, `dt*.img` y `*.sfd` directamente dentro, sin ZIP ni subcarpeta.
+2. Copia el juego **descomprimido** a `/storage/emulated/0/PES2013Recomp`: `default.xex`, `dt*.img` y `*.sfd` directamente dentro, sin ZIP ni subcarpeta.
+3. Opcional: copia los Data Packs en `PES2013Recomp/dlc` e instálalos desde el menú.
 
 ## Estado
-En desarrollo. En PC arranca y carga escenas 3D, pero los jugadores aún no se dibujan.
+En desarrollo. El juego carga y dibuja partidos; la velocidad en el teléfono aún no es la completa.

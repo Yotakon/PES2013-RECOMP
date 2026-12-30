@@ -25,7 +25,7 @@ namespace {
 // Every 10 s, writes the CPU share of each thread that used more than 2% of a core, so a test on
 // the device says where the time and the heat go.
 void LogThreadCpu() {
-  FILE* out = std::fopen("/storage/emulated/0/PES2013/logs/cpu.txt", "w");
+  FILE* out = std::fopen("/storage/emulated/0/PES2013Recomp/logs/cpu.txt", "w");
   if (!out) {
     return;
   }
@@ -94,17 +94,19 @@ class Pes2013App : public rex::app::TitleApp {
   rex::Result<void> OnConfigure(rex::SettingsRegistry& settings) override {
     // The app may read its own system log: it keeps the abort message of an earlier crash.
     std::system(
-        "mkdir -p /storage/emulated/0/PES2013/logs && "
-        "logcat -d -v threadtime -t 4000 > /storage/emulated/0/PES2013/logs/logcat.txt 2>&1");
+        "mkdir -p /storage/emulated/0/PES2013Recomp/logs && "
+        "logcat -d -v threadtime -t 4000 > /storage/emulated/0/PES2013Recomp/logs/logcat.txt 2>&1");
     const auto set = [&](const char* name, const char* value) {
       return settings.SetText(rex::SettingLayer::kTitle, name, value);
     };
-    REX_TRY_VOID(set("title.game_root", "/storage/emulated/0/PES2013"));
-    REX_TRY_VOID(set("app.log_root", "/storage/emulated/0/PES2013/logs"));
-    REX_TRY_VOID(set("app.config_file", "/storage/emulated/0/PES2013/pes2013.toml"));
+    REX_TRY_VOID(set("title.game_root", "/storage/emulated/0/PES2013Recomp"));
+    // Saves and installed DLC stay beside the game, not inside Android/data.
+    REX_TRY_VOID(set("app.user_root", "/storage/emulated/0/PES2013Recomp/user"));
+    REX_TRY_VOID(set("app.log_root", "/storage/emulated/0/PES2013Recomp/logs"));
+    REX_TRY_VOID(set("app.config_file", "/storage/emulated/0/PES2013Recomp/pes2013.toml"));
     // The game builds textures on the GPU that its CPU then reads back: without the copy the
-    // players are invisible. "fast" hands over the previous copy instead of stalling the GPU.
-    REX_TRY_VOID(set("gpu.xenos.readback_resolve", "fast"));
+    // players are invisible. "lazy" (patches/lazy-readback.patch) copies only what the CPU reads.
+    REX_TRY_VOID(set("gpu.xenos.readback_resolve", "lazy"));
     std::thread(LogThreadCpu).detach();
     return TitleApp::OnConfigure(settings);
   }

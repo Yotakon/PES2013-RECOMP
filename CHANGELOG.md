@@ -2,6 +2,13 @@
 
 ## 1.0
 
+- Nombre de la app: PES 2013 Recomp.
+- Menú principal: gráficos, audio, controles, rendimiento, Data Packs, datos e información.
+- Instalación de Data Packs (DLC) desde la carpeta `PES2013Recomp/dlc`.
+- Carpeta única `PES2013Recomp` para juego, partidas, DLC y registros (se mueve lo que había).
+- Copia de la GPU a la CPU bajo demanda: menos trabajo en el hilo gráfico.
+- Registro de rendimiento por fotograma (CPU, hilo gráfico y GPU).
+
 ## 0.7 (build-12)
 - Jugadores visibles.
 - La espera a la GPU ya no ocupa un núcleo entero.

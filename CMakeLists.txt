@@ -40,6 +40,6 @@ if (ANDROID)
     pes2013_android
     TARGET pes2013
     PACKAGE com.yotakon.pes2013
-    LABEL "PES 2013"
+    LABEL "PES 2013 Recomp"
   )
 endif ()
