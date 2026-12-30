@@ -47,8 +47,18 @@ jobs:
         with:
           path: ${{ runner.temp }}/sdk/out/install/android-arm64
           key: rexglue-v0.16.0-android33-ndk${{ env.NDK }}-${{ hashFiles('patches/*.patch') }}
+      # Open-source SDK objects: a changed patch recompiles only the files it touches.
+      - name: SDK objects
+        if: steps.sdk.outputs.cache-hit != 'true'
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/sdk-ccache
+          key: rexglue-ccache-ndk${{ env.NDK }}-${{ hashFiles('patches/*.patch') }}
+          restore-keys: rexglue-ccache-ndk${{ env.NDK }}-
       - name: SDK for Android 13
         if: steps.sdk.outputs.cache-hit != 'true'
+        env:
+          CCACHE_DIR: ${{ runner.temp }}/sdk-ccache
         run: |
           export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/$NDK"
           {
@@ -56,7 +66,8 @@ jobs:
               https://github.com/rexglue/rexglue-sdk "$RUNNER_TEMP/sdk"
             cd "$RUNNER_TEMP/sdk"
             git apply "$GITHUB_WORKSPACE"/patches/*.patch
-            cmake --preset android-arm64 -DANDROID_PLATFORM=android-33
+            cmake --preset android-arm64 -DANDROID_PLATFORM=android-33 \
+              -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
             cmake --build out/build/android-arm64 --config Release --target install
           } >> "$RUNNER_TEMP/build.log" 2>&1
       - name: Debug key (kept so updates install over the previous APK)
