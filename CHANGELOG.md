@@ -1,5 +1,9 @@
 # Versiones
 
+## 1.4
+
+- El hilo principal ya no ocupa un núcleo entero esperando eventos (menos calor y consumo).
+
 ## 1.3
 
 - El registro de rendimiento separa el tiempo de GPU por tipo de trabajo (dibujo, EDRAM, copias, texturas, subida de datos, presentación)
