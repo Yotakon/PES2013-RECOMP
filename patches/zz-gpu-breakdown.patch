@@ -1,0 +1,390 @@
+--- a/include/rex/platform/perf.h
++++ b/include/rex/platform/perf.h
+@@ -37,7 +37,7 @@
+ };
+ 
+ /** The number of counter slots, registered counters included. */
+-inline constexpr size_t kMaxCounters = 64;
++inline constexpr size_t kMaxCounters = 96;
+ 
+ /**
+  * Registers a counter, or finds the one registered under the name. CSV columns follow
+--- a/src/gpu/xenos/xenos_counters.h
++++ b/src/gpu/xenos/xenos_counters.h
+@@ -80,6 +80,15 @@
+     {"gpu_thread_cpu_us"},
+     {"resolve_copies"},
+     {"lazy_faults"},
++    // gpu_busy_us split by kind of work, in the order of DeferredCommandBuffer::Work.
++    {"gpu_other_us"},
++    {"gpu_draw_us"},
++    {"gpu_edram_transfer_us"},
++    {"gpu_resolve_us"},
++    {"gpu_texture_us"},
++    {"gpu_upload_us"},
++    {"gpu_swap_us"},
++    {"gpu_mark_overflows"},
+ });
+ 
+ /**
+--- a/src/gpu/xenos/vulkan/deferred_command_buffer.h
++++ b/src/gpu/xenos/vulkan/deferred_command_buffer.h
+@@ -34,8 +34,54 @@
+   DeferredCommandBuffer(const VulkanCommandProcessor& command_processor,
+                         size_t initial_size_bytes = size_t{1024} * 1024);
+ 
++  /** What the GPU time of the following commands is counted as. */
++  enum class Work : u8 {
++    kOther,
++    kDraw,
++    kEdramTransfer,
++    kResolve,
++    kTexture,
++    kUpload,
++    kSwap,
++    kCount,
++  };
++
++  /** Timestamps for Execute to write where the kind of work changes. */
++  struct WorkMarks {
++    VkQueryPool pool = VK_NULL_HANDLE;
++    uint32_t first_query = 0;
++    uint32_t capacity = 0;
++    std::vector<Work>* kinds = nullptr;
++    bool overflowed = false;
++  };
++
++  /** Sets the kind of the following commands until the end of the scope. */
++  class WorkScope {
++   public:
++    WorkScope(DeferredCommandBuffer& buffer, Work work)
++        : buffer_(buffer), previous_(buffer.work_) {
++      buffer_.SetWork(work);
++    }
++    ~WorkScope() { buffer_.SetWork(previous_); }
++    WorkScope(const WorkScope&) = delete;
++    WorkScope& operator=(const WorkScope&) = delete;
++
++   private:
++    DeferredCommandBuffer& buffer_;
++    Work previous_;
++  };
++
++  void SetWork(Work work) {
++    if (work == work_) {
++      return;
++    }
++    work_ = work;
++    *reinterpret_cast<uintmax_t*>(WriteCommand(Command::kSetWork, sizeof(uintmax_t))) =
++        static_cast<uintmax_t>(work);
++  }
++
+   void Reset();
+-  void Execute(VkCommandBuffer command_buffer);
++  void Execute(VkCommandBuffer command_buffer, WorkMarks* marks = nullptr);
+ 
+   /** Debug utils labels, which Execute drops when the instance lacks VK_EXT_debug_utils. */
+   void CmdVkBeginDebugUtilsLabel(std::string_view label) {
+@@ -386,7 +432,10 @@
+ #endif
+ 
+  private:
++  Work work_ = Work::kOther;
++
+   enum class Command : u8 {
++    kSetWork,
+     kVkBeginRenderPass,
+     kVkBeginQuery,
+     kVkBindDescriptorSets,
+--- a/src/gpu/xenos/vulkan/deferred_command_buffer.cpp
++++ b/src/gpu/xenos/vulkan/deferred_command_buffer.cpp
+@@ -28,10 +28,11 @@
+ }
+ 
+ void DeferredCommandBuffer::Reset() {
++  work_ = Work::kOther;
+   command_stream_.Clear();
+ }
+ 
+-void DeferredCommandBuffer::Execute(VkCommandBuffer command_buffer) {
++void DeferredCommandBuffer::Execute(VkCommandBuffer command_buffer, WorkMarks* marks) {
+   REX_PROFILE_SCOPE("Command list writing");
+ 
+   const gpu::vulkan::VulkanDevice::Functions& dfn =
+@@ -46,6 +47,23 @@
+     label.pLabelName = reinterpret_cast<const char*>(args) + sizeof(ArgsDebugUtilsLabel);
+     return label;
+   };
++  // Marks are written only outside render passes, where a tiled GPU gives timestamps a meaning.
++  Work scope = Work::kOther;
++  Work marked = Work::kOther;
++  bool in_pass = false;
++  const auto mark = [&](Work kind) {
++    if (!marks || in_pass || kind == marked) {
++      return;
++    }
++    if (marks->kinds->size() >= marks->capacity) {
++      marks->overflowed = true;
++      return;
++    }
++    dfn.vkCmdWriteTimestamp(command_buffer, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, marks->pool,
++                            marks->first_query + static_cast<uint32_t>(marks->kinds->size()));
++    marks->kinds->push_back(kind);
++    marked = kind;
++  };
+   const uintmax_t* stream = command_stream_.Data();
+   size_t stream_remaining = command_stream_.Size();
+   while (stream_remaining) {
+@@ -54,6 +72,10 @@
+     stream_remaining -= kCommandHeaderSizeElements;
+ 
+     switch (header.command) {
++      case Command::kSetWork:
++        scope = static_cast<Work>(*stream);
++        break;
++
+       case Command::kVkBeginRenderPass: {
+         auto& args = *reinterpret_cast<const ArgsVkBeginRenderPass*>(stream);
+         size_t offset_bytes = sizeof(ArgsVkBeginRenderPass);
+@@ -72,6 +94,8 @@
+         } else {
+           render_pass_begin_info.pClearValues = nullptr;
+         }
++        mark(scope == Work::kOther ? Work::kDraw : scope);
++        in_pass = true;
+         dfn.vkCmdBeginRenderPass(command_buffer, &render_pass_begin_info, args.contents);
+       } break;
+ 
+@@ -147,6 +171,7 @@
+ 
+       case Command::kVkCopyBuffer: {
+         auto& args = *reinterpret_cast<const ArgsVkCopyBuffer*>(stream);
++        mark(scope == Work::kOther ? Work::kUpload : scope);
+         dfn.vkCmdCopyBuffer(command_buffer, args.src_buffer, args.dst_buffer, args.region_count,
+                             reinterpret_cast<const VkBufferCopy*>(
+                                 reinterpret_cast<const u8*>(stream) +
+@@ -155,6 +180,7 @@
+ 
+       case Command::kVkCopyBufferToImage: {
+         auto& args = *reinterpret_cast<const ArgsVkCopyBufferToImage*>(stream);
++        mark(scope);
+         dfn.vkCmdCopyBufferToImage(
+             command_buffer, args.src_buffer, args.dst_image, args.dst_image_layout,
+             args.region_count,
+@@ -172,6 +198,7 @@
+ 
+       case Command::kVkDispatch: {
+         auto& args = *reinterpret_cast<const ArgsVkDispatch*>(stream);
++        mark(scope);
+         dfn.vkCmdDispatch(command_buffer, args.group_count_x, args.group_count_y,
+                           args.group_count_z);
+       } break;
+@@ -195,9 +222,12 @@
+ 
+       case Command::kVkEndRenderPass:
+         dfn.vkCmdEndRenderPass(command_buffer);
++        in_pass = false;
+         break;
+ 
+       case Command::kVkBeginRendering: {
++        mark(scope == Work::kOther ? Work::kDraw : scope);
++        in_pass = true;
+         auto& args = *reinterpret_cast<const ArgsVkBeginRendering*>(stream);
+         size_t offset_bytes =
+             rex::RoundUpPow2(sizeof(ArgsVkBeginRendering), alignof(VkRenderingAttachmentInfo));
+@@ -232,6 +262,7 @@
+ 
+       case Command::kVkEndRendering:
+         dfn.vkCmdEndRendering(command_buffer);
++        in_pass = false;
+         break;
+ 
+       case Command::kVkPipelineBarrier: {
+--- a/src/gpu/xenos/vulkan/command_processor.h
++++ b/src/gpu/xenos/vulkan/command_processor.h
+@@ -787,6 +787,16 @@
+   VkQueryPool gpu_timestamp_pool_ = VK_NULL_HANDLE;
+   GPUTimestampRing gpu_timestamp_ring_;
+   GPUTimeCounters gpu_time_counters_;
++  /** Marks where the kind of work changes inside each timed submission. */
++  static constexpr u32 kWorkMarksPerSlot = 1024;
++  static constexpr size_t kWorkKinds =
++      static_cast<size_t>(DeferredCommandBuffer::Work::kCount);
++  VkQueryPool gpu_work_pool_ = VK_NULL_HANDLE;
++  std::array<std::vector<DeferredCommandBuffer::Work>, GPUTimestampRing::kSlotCount> gpu_work_marks_;
++  std::array<f64, kWorkKinds> gpu_work_ns_rest_{};
++  f64 gpu_timestamp_period_ = 0.0;
++  u64 gpu_timestamp_mask_ = 0;
++  void CountGPUWork(u32 slot, u64 begin_tick, u64 end_tick);
+ #endif
+ 
+   /** Binding any pipeline with static state invalidates the dynamic state, even unused values. */
+--- a/src/gpu/xenos/vulkan/command_processor.cpp
++++ b/src/gpu/xenos/vulkan/command_processor.cpp
+@@ -1863,6 +1863,8 @@
+ 
+ void VulkanCommandProcessor::IssueSwap([[maybe_unused]] u32 frontbuffer_ptr, u32 frontbuffer_width,
+                                        u32 frontbuffer_height) {
++  DeferredCommandBuffer::WorkScope work_scope(deferred_command_buffer_,
++                                             DeferredCommandBuffer::Work::kSwap);
+   {
+     // Per-frame wall time and graphics thread CPU time for perf.counters_csv.
+     static u64 last_ticks = 0;
+@@ -3955,6 +3957,8 @@
+ }
+ 
+ bool VulkanCommandProcessor::IssueCopy() {
++  DeferredCommandBuffer::WorkScope work_scope(deferred_command_buffer_,
++                                             DeferredCommandBuffer::Work::kResolve);
+   REX_PERF_ADD("resolve_copies", 1);
+   ++diag_copies;
+   REX_PROFILE_SCOPE("Resolve");
+@@ -4549,6 +4553,15 @@
+     rex::platform::SetRunInfo("gpu_timing", "unavailable");
+     return;
+   }
++  pool_info.queryCount = kWorkMarksPerSlot * GPUTimestampRing::kSlotCount;
++  if (vulkan_device->GetFunctions().vkCreateQueryPool(
++          vulkan_device->GetDevice(), &pool_info, nullptr, &gpu_work_pool_) != VK_SUCCESS) {
++    gpu_work_pool_ = VK_NULL_HANDLE;
++    REXGPU_WARN("perf.gpu_timing: no query pool for the time of each kind of work");
++  }
++  gpu_timestamp_period_ = vulkan_device->GetProperties().timestampPeriod;
++  gpu_timestamp_mask_ = valid_bits >= 64 ? ~u64{0} : (u64{1} << valid_bits) - 1;
++  gpu_work_ns_rest_ = {};
+   gpu_timing_ = true;
+   gpu_timestamp_ring_.Configure(valid_bits, vulkan_device->GetProperties().timestampPeriod);
+   rex::platform::SetRunInfo("gpu_timing", "on");
+@@ -4562,6 +4575,49 @@
+                                                      gpu_timestamp_pool_, nullptr);
+     gpu_timestamp_pool_ = VK_NULL_HANDLE;
+   }
++  if (gpu_work_pool_ != VK_NULL_HANDLE) {
++    const gpu::vulkan::VulkanDevice* const vulkan_device = GetVulkanDevice();
++    vulkan_device->GetFunctions().vkDestroyQueryPool(vulkan_device->GetDevice(), gpu_work_pool_,
++                                                     nullptr);
++    gpu_work_pool_ = VK_NULL_HANDLE;
++  }
++}
++
++void VulkanCommandProcessor::CountGPUWork(u32 slot, u64 begin_tick, u64 end_tick) {
++  const std::vector<DeferredCommandBuffer::Work>& kinds = gpu_work_marks_[slot];
++  if (gpu_work_pool_ == VK_NULL_HANDLE) {
++    return;
++  }
++  const gpu::vulkan::VulkanDevice* const vulkan_device = GetVulkanDevice();
++  std::vector<u64> ticks(kinds.size());
++  if (!ticks.empty() &&
++      vulkan_device->GetFunctions().vkGetQueryPoolResults(
++          vulkan_device->GetDevice(), gpu_work_pool_, slot * kWorkMarksPerSlot,
++          static_cast<u32>(ticks.size()), ticks.size() * sizeof(u64), ticks.data(), sizeof(u64),
++          VK_QUERY_RESULT_64_BIT) != VK_SUCCESS) {
++    return;
++  }
++  // Each stretch runs from one mark to the next, the first from the start of the submission.
++  u64 from = begin_tick;
++  size_t kind = static_cast<size_t>(DeferredCommandBuffer::Work::kOther);
++  for (size_t i = 0; i <= ticks.size(); ++i) {
++    const u64 to = i < ticks.size() ? ticks[i] : end_tick;
++    gpu_work_ns_rest_[kind] += f64((to - from) & gpu_timestamp_mask_) * gpu_timestamp_period_;
++    from = to;
++    if (i < kinds.size()) {
++      kind = static_cast<size_t>(kinds[i]);
++    }
++  }
++  static constexpr std::array<const char*, kWorkKinds> kNames = {
++      "gpu_other_us",   "gpu_draw_us",   "gpu_edram_transfer_us", "gpu_resolve_us",
++      "gpu_texture_us", "gpu_upload_us", "gpu_swap_us"};
++  for (size_t i = 0; i < kWorkKinds; ++i) {
++    const f64 us = std::floor(gpu_work_ns_rest_[i] / 1000.0);
++    gpu_work_ns_rest_[i] -= us * 1000.0;
++    if (auto counter = rex::platform::FindCounter(kNames[i])) {
++      rex::platform::IncrementCounter(*counter, static_cast<i64>(us));
++    }
++  }
+ }
+ 
+ void VulkanCommandProcessor::CollectGPUTimestamps(u64 first_submission, u64 last_submission) {
+@@ -4576,6 +4632,7 @@
+     u64 ticks[2];
+     if (dfn.vkGetQueryPoolResults(device, gpu_timestamp_pool_, 2 * slot, 2, sizeof(ticks), ticks,
+                                   sizeof(u64), VK_QUERY_RESULT_64_BIT) == VK_SUCCESS) {
++      CountGPUWork(slot, ticks[0], ticks[1]);
+       gpu_timestamp_ring_.Complete(submission, ticks[0], ticks[1]);
+     } else {
+       gpu_timestamp_ring_.Drop(submission);
+@@ -5191,6 +5248,16 @@
+       dfn.vkCmdWriteTimestamp(command_buffer.buffer, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+                               gpu_timestamp_pool_, 2 * timestamp_slot);
+     }
++    DeferredCommandBuffer::WorkMarks work_marks;
++    if (timestamp_slot != GPUTimestampRing::kNoSlot && gpu_work_pool_ != VK_NULL_HANDLE) {
++      gpu_work_marks_[timestamp_slot].clear();
++      work_marks.pool = gpu_work_pool_;
++      work_marks.first_query = timestamp_slot * kWorkMarksPerSlot;
++      work_marks.capacity = kWorkMarksPerSlot;
++      work_marks.kinds = &gpu_work_marks_[timestamp_slot];
++      dfn.vkCmdResetQueryPool(command_buffer.buffer, gpu_work_pool_, work_marks.first_query,
++                              kWorkMarksPerSlot);
++    }
+ #endif
+ #ifdef REXGLUE_ENABLE_PROFILING
+     static constexpr tracy::SourceLocationData kSubmissionLocation = {
+@@ -5200,7 +5267,15 @@
+                                         deferred_command_buffer_.GetProfileZones().GetZoneCount(),
+                                         &kSubmissionLocation);
+ #endif
++#ifdef REXGLUE_ENABLE_PERF_COUNTERS
++    deferred_command_buffer_.Execute(command_buffer.buffer,
++                                     work_marks.kinds ? &work_marks : nullptr);
++    if (work_marks.overflowed) {
++      REX_PERF_ADD("gpu_mark_overflows", 1);
++    }
++#else
+     deferred_command_buffer_.Execute(command_buffer.buffer);
++#endif
+ #ifdef REXGLUE_ENABLE_PROFILING
+     gpu_profile_zones_->EndSubmission();
+ #endif
+--- a/src/gpu/xenos/vulkan/render_target_cache.cpp
++++ b/src/gpu/xenos/vulkan/render_target_cache.cpp
+@@ -1079,6 +1079,8 @@
+ bool VulkanRenderTargetCache::Resolve(IPhysicalMemory& memory, VulkanSharedMemory& shared_memory,
+                                       VulkanTextureCache& texture_cache, u32& written_address_out,
+                                       u32& written_length_out) {
++  DeferredCommandBuffer::WorkScope work_scope(command_processor_.GetDeferredCommandBuffer(),
++                                             DeferredCommandBuffer::Work::kResolve);
+   written_address_out = 0;
+   written_length_out = 0;
+ 
+@@ -4223,6 +4225,8 @@
+     const std::vector<Transfer>* render_target_transfers,
+     const u64* render_target_resolve_clear_values,
+     const Transfer::Rectangle* resolve_clear_rectangle) {
++  DeferredCommandBuffer::WorkScope work_scope(command_processor_.GetDeferredCommandBuffer(),
++                                             DeferredCommandBuffer::Work::kEdramTransfer);
+   REX_ASSERT(GetPath() == Path::kHostRenderTargets);
+ 
+   const gpu::vulkan::VulkanDevice* const vulkan_device = command_processor_.GetVulkanDevice();
+--- a/src/gpu/xenos/vulkan/texture_cache.cpp
++++ b/src/gpu/xenos/vulkan/texture_cache.cpp
+@@ -832,6 +832,8 @@
+ 
+ bool VulkanTextureCache::LoadHostTextureDataFromResidentMemory(Texture& texture, bool load_base,
+                                                                bool load_mips) {
++  DeferredCommandBuffer::WorkScope work_scope(command_processor_.GetDeferredCommandBuffer(),
++                                             DeferredCommandBuffer::Work::kTexture);
+   REX_PROFILE_SCOPE("Texture load");
+   VulkanTexture& vulkan_texture = static_cast<VulkanTexture&>(texture);
+   TextureKey texture_key = vulkan_texture.GetKey();
+--- a/src/gpu/xenos/vulkan/shared_memory.cpp
++++ b/src/gpu/xenos/vulkan/shared_memory.cpp
+@@ -262,6 +262,8 @@
+ }
+ 
+ bool VulkanSharedMemory::UploadRanges(const std::vector<std::pair<u32, u32>>& upload_page_ranges) {
++  DeferredCommandBuffer::WorkScope work_scope(command_processor_.GetDeferredCommandBuffer(),
++                                             DeferredCommandBuffer::Work::kUpload);
+   if (upload_page_ranges.empty()) {
+     return true;
+   }

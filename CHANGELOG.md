@@ -2,6 +2,7 @@
 
 ## 1.3
 
+- El registro de rendimiento separa el tiempo de GPU por tipo de trabajo (dibujo, EDRAM, copias, texturas, subida de datos, presentación)
 - El registro de CPU muestra la función exacta, el tiempo en kernel y las pausas de cada hilo caliente.
 
 ## 1.2
