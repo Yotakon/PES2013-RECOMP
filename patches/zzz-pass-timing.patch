@@ -1,0 +1,279 @@
+diff --git a/src/gpu/xenos/vulkan/command_processor.cpp b/src/gpu/xenos/vulkan/command_processor.cpp
+index a916c5c..ea45215 100644
+--- a/src/gpu/xenos/vulkan/command_processor.cpp
++++ b/src/gpu/xenos/vulkan/command_processor.cpp
+@@ -10,6 +10,7 @@
+  */
+ 
+ #include <algorithm>
++#include <map>
+ #include <array>
+ #include <bit>
+ #include <cstdint>
+@@ -1863,6 +1864,9 @@ void VulkanCommandProcessor::OnGammaRampPWLValueWritten() {
+ 
+ void VulkanCommandProcessor::IssueSwap([[maybe_unused]] u32 frontbuffer_ptr, u32 frontbuffer_width,
+                                        u32 frontbuffer_height) {
++#ifdef REXGLUE_ENABLE_PERF_COUNTERS
++  P13EndFrame();
++#endif
+   DeferredCommandBuffer::WorkScope work_scope(deferred_command_buffer_,
+                                              DeferredCommandBuffer::Work::kSwap);
+   {
+@@ -3645,6 +3649,10 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, u32 index
+     shared_memory_->Use(VulkanSharedMemory::Usage::kRead);
+   }
+ 
++#ifdef REXGLUE_ENABLE_PERF_COUNTERS
++  // Before the render pass begins, so the mark written there carries this pass.
++  P13CountDraw(primitive_processing_result.host_draw_vertex_count);
++#endif
+   // Barriers submit after all commands that may dispatch or copy, then the render pass resumes.
+   SubmitBarriersAndEnterRenderTargetCacheRenderPass(
+       render_target_cache_->GetLastUpdateRenderPass(),
+@@ -4583,8 +4591,72 @@ void VulkanCommandProcessor::ShutdownGPUTiming() {
+   }
+ }
+ 
++// Frames per report, and of those spent with and without pixels when the probe is on.
++constexpr u32 kP13Report = 300, kP13ProbeFrom = 240;
++constexpr u32 kP13ProbeBit = 1u << 31;
++
++static long P13ReadNumber(const char* path) {
++  long value = -1;
++  if (FILE* f = fopen(path, "r")) {
++    if (fscanf(f, "%ld", &value) != 1) {
++      value = -1;
++    }
++    fclose(f);
++  }
++  return value;
++}
++
++void VulkanCommandProcessor::P13CountDraw(u32 indices) {
++  auto surface = register_file_->Get<xenos::reg::RB_SURFACE_INFO>();
++  u32 tag = surface.surface_pitch | (u32(surface.msaa_samples) << 14) |
++            ((register_file_->values[0x2001] & 0xFFF) << 16) |
++            (p13_probe_ ? kP13ProbeBit : 0);
++  deferred_command_buffer_.SetPass(tag);
++  P13Pass& pass = p13_passes_[tag];
++  ++pass.draws;
++  pass.indices += indices;
++}
++
++void VulkanCommandProcessor::P13EndFrame() {
++  const char* directory = getenv("P13_LOG_DIR");
++  if (!directory || gpu_work_pool_ == VK_NULL_HANDLE) {
++    return;
++  }
++  if (!p13_frame_) {
++    p13_probe_enabled_ = !access((std::string(directory) + "/sonda").c_str(), F_OK);
++  }
++  ++p13_frame_;
++  p13_probe_ = p13_probe_enabled_ && p13_frame_ % kP13Report >= kP13ProbeFrom;
++  if (++p13_frames_ < kP13Report) {
++    return;
++  }
++  const std::string path = std::string(directory) + "/passes.csv";
++  const bool fresh = access(path.c_str(), F_OK) != 0;
++  if (FILE* out = fopen(path.c_str(), "a")) {
++    if (fresh) {
++      fputs("frame,probe,pitch,msaa,color_base,gpu_ms_total,draws_total,indices_total,"
++            "report_frames,probe_frames,gpu_clock_hz,gpu_temp\n",
++            out);
++    }
++    const long clock = P13ReadNumber("/sys/class/kgsl/kgsl-3d0/gpuclk");
++    const long temperature = P13ReadNumber("/sys/class/kgsl/kgsl-3d0/temp");
++    const u32 probe_frames = p13_probe_enabled_ ? kP13Report - kP13ProbeFrom : 0;
++    for (const auto& [tag, pass] : p13_passes_) {
++      fprintf(out, "%llu,%u,%u,%u,%u,%.3f,%llu,%llu,%u,%u,%ld,%ld\n",
++              static_cast<unsigned long long>(p13_frame_), tag >> 31, tag & 0x3FFF,
++              (tag >> 14) & 3, (tag >> 16) & 0xFFF, pass.gpu_ns / 1e6,
++              static_cast<unsigned long long>(pass.draws),
++              static_cast<unsigned long long>(pass.indices), kP13Report, probe_frames, clock,
++              temperature);
++    }
++    fclose(out);
++  }
++  p13_passes_.clear();
++  p13_frames_ = 0;
++}
++
+ void VulkanCommandProcessor::CountGPUWork(u32 slot, u64 begin_tick, u64 end_tick) {
+-  const std::vector<DeferredCommandBuffer::Work>& kinds = gpu_work_marks_[slot];
++  const std::vector<u64>& kinds = gpu_work_marks_[slot];
+   if (gpu_work_pool_ == VK_NULL_HANDLE) {
+     return;
+   }
+@@ -4600,12 +4672,18 @@ void VulkanCommandProcessor::CountGPUWork(u32 slot, u64 begin_tick, u64 end_tick
+   // Each stretch runs from one mark to the next, the first from the start of the submission.
+   u64 from = begin_tick;
+   size_t kind = static_cast<size_t>(DeferredCommandBuffer::Work::kOther);
++  u32 pass = 0;
+   for (size_t i = 0; i <= ticks.size(); ++i) {
+     const u64 to = i < ticks.size() ? ticks[i] : end_tick;
+-    gpu_work_ns_rest_[kind] += f64((to - from) & gpu_timestamp_mask_) * gpu_timestamp_period_;
++    const f64 ns = f64((to - from) & gpu_timestamp_mask_) * gpu_timestamp_period_;
++    gpu_work_ns_rest_[kind] += ns;
++    if (pass) {
++      p13_passes_[pass].gpu_ns += ns;
++    }
+     from = to;
+     if (i < kinds.size()) {
+-      kind = static_cast<size_t>(kinds[i]);
++      kind = static_cast<size_t>(kinds[i] & 0xFF);
++      pass = static_cast<u32>(kinds[i] >> 8);
+     }
+   }
+   static constexpr std::array<const char*, kWorkKinds> kNames = {
+@@ -5594,6 +5672,17 @@ void VulkanCommandProcessor::UpdateDynamicState(
+   scissor_rect.offset.y = static_cast<i32>(scissor.offset[1]);
+   scissor_rect.extent.width = scissor.extent[0];
+   scissor_rect.extent.height = scissor.extent[1];
++#ifdef REXGLUE_ENABLE_PERF_COUNTERS
++  // Only surfaces drawn again every frame: textures the game builds once stay whole.
++  if (p13_probe_) {
++    auto surface = regs.Get<xenos::reg::RB_SURFACE_INFO>();
++    if ((surface.surface_pitch == 640 && surface.msaa_samples == xenos::MSAASamples::k2X) ||
++        surface.surface_pitch == 1040 || surface.surface_pitch == 1280) {
++      scissor_rect.extent.width = std::min(scissor_rect.extent.width, 1u);
++      scissor_rect.extent.height = std::min(scissor_rect.extent.height, 1u);
++    }
++  }
++#endif
+   SetScissor(scissor_rect);
+ 
+   if (render_target_cache_->GetPath() == RenderTargetCache::Path::kHostRenderTargets) {
+diff --git a/src/gpu/xenos/vulkan/command_processor.h b/src/gpu/xenos/vulkan/command_processor.h
+index c7f5a43..d144ec2 100644
+--- a/src/gpu/xenos/vulkan/command_processor.h
++++ b/src/gpu/xenos/vulkan/command_processor.h
+@@ -11,6 +11,8 @@
+ 
+ #pragma once
+ 
++#include <map>
++
+ #include <array>
+ #include <climits>
+ #include <cstdint>
+@@ -792,11 +794,27 @@ class VulkanCommandProcessor : public CommandProcessor {
+   static constexpr size_t kWorkKinds =
+       static_cast<size_t>(DeferredCommandBuffer::Work::kCount);
+   VkQueryPool gpu_work_pool_ = VK_NULL_HANDLE;
+-  std::array<std::vector<DeferredCommandBuffer::Work>, GPUTimestampRing::kSlotCount> gpu_work_marks_;
++  std::array<std::vector<u64>, GPUTimestampRing::kSlotCount> gpu_work_marks_;
+   std::array<f64, kWorkKinds> gpu_work_ns_rest_{};
+   f64 gpu_timestamp_period_ = 0.0;
+   u64 gpu_timestamp_mask_ = 0;
+   void CountGPUWork(u32 slot, u64 begin_tick, u64 end_tick);
++
++  // P13VK measurement: GPU time of each pass, to P13_LOG_DIR/passes.csv.
++  struct P13Pass {
++    f64 gpu_ns = 0.0;
++    u64 draws = 0;
++    u64 indices = 0;
++  };
++  /** Keyed by the pass tag: pitch, MSAA, color base, probe. */
++  std::map<u32, P13Pass> p13_passes_;
++  u32 p13_frames_ = 0;
++  u64 p13_frame_ = 0;
++  /** True while screen sized passes are clipped to one pixel, to time everything but pixels. */
++  bool p13_probe_ = false;
++  bool p13_probe_enabled_ = false;
++  void P13CountDraw(u32 indices);
++  void P13EndFrame();
+ #endif
+ 
+   /** Binding any pipeline with static state invalidates the dynamic state, even unused values. */
+diff --git a/src/gpu/xenos/vulkan/deferred_command_buffer.cpp b/src/gpu/xenos/vulkan/deferred_command_buffer.cpp
+index bfaba06..b8d4758 100644
+--- a/src/gpu/xenos/vulkan/deferred_command_buffer.cpp
++++ b/src/gpu/xenos/vulkan/deferred_command_buffer.cpp
+@@ -29,6 +29,7 @@ DeferredCommandBuffer::DeferredCommandBuffer(const VulkanCommandProcessor& comma
+ 
+ void DeferredCommandBuffer::Reset() {
+   work_ = Work::kOther;
++  pass_ = 0;
+   command_stream_.Clear();
+ }
+ 
+@@ -49,10 +50,12 @@ void DeferredCommandBuffer::Execute(VkCommandBuffer command_buffer, WorkMarks* m
+   };
+   // Marks are written only outside render passes, where a tiled GPU gives timestamps a meaning.
+   Work scope = Work::kOther;
+-  Work marked = Work::kOther;
++  u64 marked = static_cast<u64>(Work::kOther);
++  u32 pass = 0;
+   bool in_pass = false;
+   const auto mark = [&](Work kind) {
+-    if (!marks || in_pass || kind == marked) {
++    const u64 entry = static_cast<u64>(kind) | (kind == Work::kDraw ? u64{pass} << 8 : 0);
++    if (!marks || in_pass || entry == marked) {
+       return;
+     }
+     if (marks->kinds->size() >= marks->capacity) {
+@@ -61,8 +64,8 @@ void DeferredCommandBuffer::Execute(VkCommandBuffer command_buffer, WorkMarks* m
+     }
+     dfn.vkCmdWriteTimestamp(command_buffer, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, marks->pool,
+                             marks->first_query + static_cast<uint32_t>(marks->kinds->size()));
+-    marks->kinds->push_back(kind);
+-    marked = kind;
++    marks->kinds->push_back(entry);
++    marked = entry;
+   };
+   const uintmax_t* stream = command_stream_.Data();
+   size_t stream_remaining = command_stream_.Size();
+@@ -72,6 +75,10 @@ void DeferredCommandBuffer::Execute(VkCommandBuffer command_buffer, WorkMarks* m
+     stream_remaining -= kCommandHeaderSizeElements;
+ 
+     switch (header.command) {
++      case Command::kSetPass:
++        pass = static_cast<u32>(*stream);
++        break;
++
+       case Command::kSetWork:
+         scope = static_cast<Work>(*stream);
+         break;
+diff --git a/src/gpu/xenos/vulkan/deferred_command_buffer.h b/src/gpu/xenos/vulkan/deferred_command_buffer.h
+index 4c95934..b7bf853 100644
+--- a/src/gpu/xenos/vulkan/deferred_command_buffer.h
++++ b/src/gpu/xenos/vulkan/deferred_command_buffer.h
+@@ -51,7 +51,8 @@ class DeferredCommandBuffer {
+     VkQueryPool pool = VK_NULL_HANDLE;
+     uint32_t first_query = 0;
+     uint32_t capacity = 0;
+-    std::vector<Work>* kinds = nullptr;
++    /** One entry per mark: the kind in the low byte, the pass of a draw stretch above it. */
++    std::vector<u64>* kinds = nullptr;
+     bool overflowed = false;
+   };
+ 
+@@ -80,6 +81,15 @@ class DeferredCommandBuffer {
+         static_cast<uintmax_t>(work);
+   }
+ 
++  /** What the following render passes draw into, for their time to be told apart. */
++  void SetPass(u32 pass) {
++    if (pass == pass_) {
++      return;
++    }
++    pass_ = pass;
++    *reinterpret_cast<uintmax_t*>(WriteCommand(Command::kSetPass, sizeof(uintmax_t))) = pass;
++  }
++
+   void Reset();
+   void Execute(VkCommandBuffer command_buffer, WorkMarks* marks = nullptr);
+ 
+@@ -433,9 +443,11 @@ class DeferredCommandBuffer {
+ 
+  private:
+   Work work_ = Work::kOther;
++  u32 pass_ = 0;
+ 
+   enum class Command : u8 {
+     kSetWork,
++    kSetPass,
+     kVkBeginRenderPass,
+     kVkBeginQuery,
+     kVkBindDescriptorSets,
