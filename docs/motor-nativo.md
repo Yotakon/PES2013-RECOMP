@@ -105,6 +105,8 @@ Se aplica en PC encima de `pc-frame-replay.patch`. Aún no está en `patches/`.
 - Antes de cada resolve se copia la mitad correspondiente a los destinos de 640, y la entrega al
   juego no cambia.
 - Comprobado en el cuadro 3D grabado (presentación previa al partido): imagen idéntica píxel a píxel.
+- Medición repetida (dos corridas por modo): CPU del hilo gráfico 20,9 / 20,4 ms sin parche y
+  21,1 / 20,8 ms con él. Sin las copias: ~870 ms frente a ~815 ms (imagen incorrecta, solo para medir).
 - En PC (llvmpipe, render por CPU) es más lento: ~1,1 s por cuadro frente a ~0,9 s. Sospecha, sin
   medir por separado: las copias MSAA de carga y guardado. Falta quitarlas y medir en el 865.
 - Sin comprobar: un cuadro de juego en movimiento, donde los dos tiles no dibujan lo mismo.
