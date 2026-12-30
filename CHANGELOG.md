@@ -1,5 +1,12 @@
 # Versiones
 
+## 1.1
+
+- Copia de GPU a CPU completa por defecto; la copia bajo demanda queda como opción.
+- La barra de notificaciones se oculta al volver a la app y se muestra un momento al deslizar.
+- Caché de shaders en disco para no compilarlos de nuevo en cada arranque.
+- Registro de rendimiento activo; se conserva el del arranque anterior.
+
 ## 1.0
 
 - Nombre de la app: PES 2013 Recomp.

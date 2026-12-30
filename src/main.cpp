@@ -93,6 +93,11 @@ class Pes2013App : public rex::app::TitleApp {
   // live in a shared folder.
   rex::Result<void> OnConfigure(rex::SettingsRegistry& settings) override {
     // The app may read its own system log: it keeps the abort message of an earlier crash.
+    // The measurements of the previous launch are kept: opening the game again does not lose them.
+    std::rename("/storage/emulated/0/PES2013Recomp/logs/cpu.txt",
+                "/storage/emulated/0/PES2013Recomp/logs/cpu_anterior.txt");
+    std::rename("/storage/emulated/0/PES2013Recomp/logs/perf.csv",
+                "/storage/emulated/0/PES2013Recomp/logs/perf_anterior.csv");
     std::system(
         "mkdir -p /storage/emulated/0/PES2013Recomp/logs && "
         "logcat -d -v threadtime -t 4000 > /storage/emulated/0/PES2013Recomp/logs/logcat.txt 2>&1");
@@ -105,8 +110,9 @@ class Pes2013App : public rex::app::TitleApp {
     REX_TRY_VOID(set("app.log_root", "/storage/emulated/0/PES2013Recomp/logs"));
     REX_TRY_VOID(set("app.config_file", "/storage/emulated/0/PES2013Recomp/pes2013.toml"));
     // The game builds textures on the GPU that its CPU then reads back: without the copy the
-    // players are invisible. "lazy" (patches/lazy-readback.patch) copies only what the CPU reads.
-    REX_TRY_VOID(set("gpu.xenos.readback_resolve", "lazy"));
+    // players are invisible. "fast" is the full copy that works on the device; the on-demand one
+    // ("lazy", patches/lazy-readback.patch) stays as a launcher option.
+    REX_TRY_VOID(set("gpu.xenos.readback_resolve", "fast"));
     // Spanish unless the launcher says otherwise (XLanguage 5).
     REX_TRY_VOID(set("kernel.user_language", "5"));
     std::thread(LogThreadCpu).detach();

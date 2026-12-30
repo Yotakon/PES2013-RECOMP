@@ -37,7 +37,7 @@ public class LauncherActivity extends Activity {
   // The folder used up to 0.7.
   private static final String OLD_GAME_DIR = "/storage/emulated/0/PES2013";
   private static final String ASPECT = "letterbox";
-  private static final String LAZY = "lazy";
+  private static final String LAZY = "on_demand_copy";
   private static final String SOUND = "sound";
   private static final String VIBRATION = "vibration";
   private static final String PERF = "perf";
@@ -367,10 +367,10 @@ public class LauncherActivity extends Activity {
     // Console language (XLanguage): 5 is Spanish, 9 is Portuguese.
     args.add("--kernel.user_language=" + (flag(SPANISH, true) ? 5 : 9));
     args.add("--gpu.xenos.present_letterbox=" + flag(ASPECT, true));
-    args.add("--gpu.xenos.readback_resolve=" + (flag(LAZY, true) ? "lazy" : "fast"));
+    args.add("--gpu.xenos.readback_resolve=" + (flag(LAZY, false) ? "lazy" : "fast"));
     args.add("--apu.mute=" + !flag(SOUND, true));
     args.add("--hid.vibration=" + flag(VIBRATION, true));
-    if (flag(PERF, false)) {
+    if (flag(PERF, true)) {
       new File(GAME_DIR, "logs").mkdirs();
       args.add("--perf.counters_csv=" + GAME_DIR + "/logs/perf.csv");
       args.add("--perf.gpu_timing=true");
@@ -480,11 +480,11 @@ public class LauncherActivity extends Activity {
         rows.add(toggle("Idioma", SPANISH, true, "Español", "Português"));
         rows.add(toggle("Formato", ASPECT, true,
             "Original (franjas)", "Estirar"));
-        rows.add(toggle("Copia GPU a CPU", LAZY, true,
+        rows.add(toggle("Copia GPU a CPU", LAZY, false,
             "Bajo demanda", "Completa"));
         rows.add(toggle("Sonido", SOUND, true, "Sí", "No"));
         rows.add(toggle("Vibración", VIBRATION, true, "Sí", "No"));
-        rows.add(toggle("Registrar rendimiento", PERF, false, "Sí", "No"));
+        rows.add(toggle("Registrar rendimiento", PERF, true, "Sí", "No"));
         break;
       case DATA:
         dataRows(rows);

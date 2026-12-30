@@ -1,0 +1,45 @@
+--- a/cmake/android/java/dev/rexglue/app/ReXActivity.java	2026-12-30 02:46:06.697137724 -0500
++++ b/cmake/android/java/dev/rexglue/app/ReXActivity.java	2026-12-30 02:46:06.771034781 -0500
+@@ -22,6 +22,9 @@
+ import android.system.ErrnoException;
+ import android.system.Os;
+ import android.util.Log;
++import android.view.View;
++import android.view.WindowInsets;
++import android.view.WindowInsetsController;
+ 
+ import java.io.File;
+ import java.nio.charset.StandardCharsets;
+@@ -72,6 +75,32 @@
+     super.onCreate(savedInstanceState);
+   }
+ 
++  // The system bars stay hidden; a swipe shows them over the game for a moment, without resizing
++  // it. SDL's own flags leave the status bar in place after the app loses the focus.
++  private void hideSystemBars() {
++    getWindow().setDecorFitsSystemWindows(false);
++    final WindowInsetsController insets = getWindow().getInsetsController();
++    if (insets != null) {
++      insets.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
++      insets.hide(WindowInsets.Type.systemBars());
++    }
++  }
++
++  @Override
++  public void onWindowFocusChanged(boolean hasFocus) {
++    super.onWindowFocusChanged(hasFocus);
++    if (hasFocus) {
++      hideSystemBars();
++    }
++  }
++
++  // SDL calls this when the bars come back; its own answer sets the old flags again.
++  @Override
++  public void onSystemUiVisibilityChange(int visibility) {
++    final View decor = getWindow().getDecorView();
++    decor.postDelayed(this::hideSystemBars, 2000);
++  }
++
+   @Override
+   protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+     if (resultCode == RESULT_OK && data != null) {
