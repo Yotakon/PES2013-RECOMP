@@ -3,6 +3,7 @@
 ## 1.2
 
 - Corregido un cierre al nombrar los hilos del juego.
+- El registro de CPU indica en qué función está cada hilo que más consume.
 
 ## 1.1
 
