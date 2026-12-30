@@ -38,7 +38,6 @@ public class LauncherActivity extends Activity {
   private static final String OLD_GAME_DIR = "/storage/emulated/0/PES2013";
   private static final String ASPECT = "letterbox";
   private static final String LAZY = "on_demand_copy";
-  private static final String DEFERRED_CLEARS = "deferred_clears";
   private static final String SOUND = "sound";
   private static final String VIBRATION = "vibration";
   private static final String PERF = "perf";
@@ -417,7 +416,6 @@ public class LauncherActivity extends Activity {
     args.add("--kernel.user_language=" + (flag(SPANISH, true) ? 5 : 9));
     args.add("--gpu.xenos.present_letterbox=" + flag(ASPECT, true));
     args.add("--gpu.xenos.readback_resolve=" + (flag(LAZY, false) ? "lazy" : "fast"));
-    args.add("--gpu.xenos.deferred_resolve_clears=" + flag(DEFERRED_CLEARS, false));
     args.add("--hid.pad_map=" + padMap());
     args.add("--apu.mute=" + !flag(SOUND, true));
     args.add("--hid.vibration=" + flag(VIBRATION, true));
@@ -533,7 +531,6 @@ public class LauncherActivity extends Activity {
             "Original (franjas)", "Estirar"));
         rows.add(toggle("Copia GPU a CPU", LAZY, false,
             "Bajo demanda", "Completa"));
-        rows.add(toggle("Borrados aplazados", DEFERRED_CLEARS, false, "Sí", "No"));
         rows.add(toggle("Sonido", SOUND, true, "Sí", "No"));
         rows.add(toggle("Vibración", VIBRATION, true, "Sí", "No"));
         rows.add(toggle("Registrar rendimiento", PERF, true, "Sí", "No"));

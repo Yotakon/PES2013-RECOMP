@@ -1,5 +1,9 @@
 # Versiones
 
+## 1.8
+
+- Se quita la opción "Borrados aplazados": apenas mejoraba el rendimiento.
+
 ## 1.7
 
 - Nueva pantalla "Controles" en Configuraciones para reasignar los botones del mando.
