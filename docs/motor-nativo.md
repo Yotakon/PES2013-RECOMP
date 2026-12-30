@@ -63,3 +63,22 @@ Medido con un depurador sobre la compilación de PC:
 | 0x833D933C | Rectángulo completo {0,0,1280,720} |
 
 Para dibujar una sola vez hay que pasar a un mosaico y quitar el MSAA 2x: con él, color y profundidad a 1280x720 no caben en los 10 MB de EDRAM. Pendiente: localizar dónde se crean las superficies y probar el resultado.
+
+## Dibujar una vez con MSAA 2x: datos medidos y diseño
+
+Cuadro grabado con registros (PC):
+
+| | Mosaico 0 | Mosaico 1 |
+|---|---|---|
+| bin_select | 0x3 | 0xc |
+| Superficie | pitch 640, MSAA 2x, color base 736, profundidad base 0 | igual |
+| Desplazamiento de ventana | 0 | x = -640 |
+| Tras dibujar | resolve de color y de profundidad con borrado | igual, a la mitad derecha |
+
+Pitch 1280 no cabe en la EDRAM emulada (2 x 1440 mosaicos > 2048), así que P13VK usa imágenes propias:
+
+1. En el mosaico 0, dibujar en color y profundidad de 1280x720 MSAA 2x (viewport y scissor a 1280), incluyendo los dibujos cuya máscara solo cubre el mosaico 1.
+2. Antes de cada resolve, copiar la mitad correspondiente a la superficie de 640 del emulador; la entrega al postproceso no cambia.
+3. En el mosaico 1, no dibujar.
+
+Riesgo a comprobar: paquetes de estado con predicado propios de un solo mosaico.
