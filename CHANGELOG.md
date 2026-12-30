@@ -1,5 +1,9 @@
 # Versiones
 
+## 1.6
+
+- Nueva opción "Borrados aplazados" en Configuraciones (apagada por defecto): la GPU hace menos pasadas de dibujo.
+
 ## 1.5
 
 - El hilo del juego ya no ocupa un núcleo mientras espera el siguiente cuadro (menos calor y consumo).
