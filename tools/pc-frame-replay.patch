@@ -97,7 +97,20 @@
    const u32 packet = reader->ReadAndSwap<u32>();
    const u32 packet_type = packet >> 30;
    if (packet == 0) {
-@@ -1111,6 +1192,108 @@
+@@ -891,7 +972,11 @@
+   }
+ 
+   if (packet & 1) {
+-    bool any_pass = (bin_select_ & bin_mask_) != 0;
++    u64 select = bin_select_;
++    if (opcode == PM4_DRAW_INDX || opcode == PM4_DRAW_INDX_2) {
++      select |= P13ExtraBinSelect();
++    }
++    bool any_pass = (select & bin_mask_) != 0;
+     if (!any_pass || opcode == PM4_XE_SWAP) {
+       reader->AdvanceRead(count * sizeof(u32));
+       return true;
+@@ -1111,6 +1196,115 @@
    if (graphics_system_) {
      graphics_system_->NotifySwap();
    }
@@ -189,9 +202,16 @@
 +          memory::RingBuffer ring(packets.data(), packets.size());
 +          ring.SetWriteOffset(packet_bytes);
 +          const auto start = std::chrono::steady_clock::now();
++          auto thread_us = [] {
++            timespec t;
++            clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t);
++            return t.tv_sec * 1000000ll + t.tv_nsec / 1000;
++          };
++          const long long cpu_start = thread_us();
 +          while (ring.GetReadCount() && ExecutePacket(&ring)) {
 +          }
 +          OnPrimaryBufferEnd();
++          REXGPU_ERROR("p13cpu {} {}", frame, thread_us() - cpu_start);
 +          if (frame % 10 == 0) {
 +            REXGPU_ERROR("p13: frame {} took {} ms", frame,
 +                         std::chrono::duration_cast<std::chrono::milliseconds>(
