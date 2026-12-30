@@ -25,8 +25,10 @@ import android.view.WindowInsetsController;
 import java.io.File;
 import java.io.RandomAccessFile;
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.file.Files;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 
 /** Main menu shown before the game: settings, Data Packs and information. */
@@ -40,9 +42,9 @@ public class LauncherActivity extends Activity {
   private static final String VIBRATION = "vibration";
   private static final String PERF = "perf";
   private static final String SPANISH = "spanish";
-  private static final int MEDIA_ID = 0x5B68C6D5;
+  private static final String STORAGE = "/storage/emulated/0";
 
-  private enum Screen { MENU, SETTINGS, EDIT, EXTRAS, CREDITS }
+  private enum Screen { MENU, SETTINGS, EDIT, EXTRAS, CREDITS, DATA }
 
   /** A menu tile or a settings line. Rows without an action are text only. */
   private static final class Row {
@@ -63,6 +65,9 @@ public class LauncherActivity extends Activity {
   private int menuFocus;
   private String status = "";
   private volatile boolean importing;
+  // The folder shown by the data screen and the first of its entries on view.
+  private File browsed = new File(STORAGE);
+  private int firstEntry;
   private MenuView view;
 
   @Override
@@ -185,37 +190,151 @@ public class LauncherActivity extends Activity {
     return gameProblem() == null;
   }
 
-  /** The app was built from the Brazil disc with Title Update 4: null when the folder has both. */
+  /** The app was built from the Brazil disc with Title Update 4: null when the folder is ready. */
   private String gameProblem() {
-    File xex = new File(GAME_DIR, "default.xex");
+    File game = new File(GAME_DIR);
+    File xex = new File(game, "default.xex");
     if (!xex.isFile()) {
-      return "Falta default.xex en " + GAME_DIR;
+      return "Elige la ISO o la carpeta del juego";
     }
-    if (mediaId(xex) != MEDIA_ID) {
+    if (GameData.mediaId(xex) != GameData.MEDIA_ID) {
       return "default.xex no es el del disco de Brasil (media ID 5B68C6D5)";
     }
-    if (!new File(GAME_DIR, "default.xexp").isFile()) {
-      return "Falta default.xexp (actualización 4) en " + GAME_DIR;
+    List<String> missing = GameData.missing(game);
+    if (!missing.isEmpty()) {
+      return "Faltan " + missing.size() + " archivos del disco, como " + missing.get(0);
     }
     return null;
   }
 
-  /** The media ID in the execution info of an XEX2 header, or 0. */
-  private static int mediaId(File xex) {
-    try (RandomAccessFile file = new RandomAccessFile(xex, "r")) {
-      file.seek(0x14);
-      int headers = file.readInt();
-      for (int i = 0; i < headers && i < 64; i++) {
-        file.seek(0x18 + 8 * i);
-        if (file.readInt() == 0x00040006) {
-          file.seek(Integer.toUnsignedLong(file.readInt()));
-          return file.readInt();
+  // Title Update 4 travels inside the app: the disc does not have it.
+  private void installUpdate() throws IOException {
+    File update = new File(GAME_DIR, "default.xexp");
+    if (update.isFile()) {
+      return;
+    }
+    int id = getResources().getIdentifier("title_update", "raw", getPackageName());
+    if (id == 0) {
+      throw new IOException("la app no trae la actualización 4");
+    }
+    File part = new File(GAME_DIR, "default.xexp.part");
+    try (InputStream in = getResources().openRawResource(id)) {
+      GameData.write(in, part);
+    }
+    if (!part.renameTo(update)) {
+      throw new IOException("no se pudo escribir default.xexp");
+    }
+  }
+
+  private void openData() {
+    if (!hasAccess()) {
+      askAccess();
+      return;
+    }
+    if (screen != Screen.DATA) {
+      menuFocus = screen == Screen.MENU ? focus : menuFocus;
+      screen = Screen.DATA;
+    }
+    focus = 0;
+    firstEntry = 0;
+    status = browsed.getPath();
+  }
+
+  private void browse(File folder) {
+    browsed = folder;
+    openData();
+  }
+
+  // Internal storage and SD cards, taken from the app's folder on each of them.
+  private List<File> volumes() {
+    List<File> volumes = new ArrayList<>();
+    for (File own : getExternalFilesDirs(null)) {
+      if (own != null) {
+        int cut = own.getPath().indexOf("/Android/");
+        if (cut > 0) {
+          volumes.add(new File(own.getPath().substring(0, cut)));
         }
       }
-    } catch (IOException e) {
-      return 0;
     }
-    return 0;
+    return volumes;
+  }
+
+  private void addData(File picked) {
+    if (importing) {
+      status = "Espera a que termine la copia.";
+      return;
+    }
+    importing = true;
+    status = "Preparando…";
+    view.setKeepScreenOn(true);
+    new Thread(() -> {
+      String result = "Datos listos. Ya puedes iniciar el partido.";
+      try {
+        File game = new File(GAME_DIR);
+        final int[] shown = {-1};
+        Stfs.Progress progress = (done, total) -> {
+          int percent = (int) (done * 100 / Math.max(total, 1));
+          if (percent != shown[0]) {
+            shown[0] = percent;
+            show("Añadiendo datos… " + percent + "%");
+          }
+        };
+        if (picked.isDirectory()) {
+          GameData.fromFolder(picked, game, progress);
+        } else {
+          GameData.fromIso(picked, game, progress);
+        }
+        installUpdate();
+      } catch (IOException e) {
+        result = "Error: " + e.getMessage();
+      }
+      importing = false;
+      show(result);
+      runOnUiThread(() -> view.setKeepScreenOn(false));
+    }).start();
+  }
+
+  // Up to four lines: the folders and ISO images of the browsed folder.
+  private void dataRows(List<Row> rows) {
+    boolean usable = new File(browsed, "default.xex").isFile();
+    List<File> entries = new ArrayList<>();
+    boolean top = browsed.getPath().equals("/storage");
+    if (top) {
+      entries.addAll(volumes());
+    } else {
+      File[] children = browsed.listFiles(
+          f -> !f.getName().startsWith(".")
+              && (f.isDirectory() || f.getName().toLowerCase().endsWith(".iso")));
+      if (children != null) {
+        Arrays.sort(children,
+            (a, b) -> a.isDirectory() != b.isDirectory() ? (a.isDirectory() ? 1 : -1)
+                : a.getName().compareToIgnoreCase(b.getName()));
+        entries.addAll(Arrays.asList(children));
+      }
+    }
+    if (usable) {
+      rows.add(new Row("Mover estos datos a PES2013Recomp", null, () -> addData(browsed)));
+    }
+    if (!top) {
+      rows.add(new Row("Subir", null, () -> browse(volumes().contains(browsed)
+          ? new File("/storage") : browsed.getParentFile())));
+    }
+    int page = usable ? 3 : 4;
+    final int next = firstEntry + page >= entries.size() ? 0 : firstEntry + page;
+    for (int i = firstEntry; i < Math.min(entries.size(), firstEntry + page); i++) {
+      File entry = entries.get(i);
+      String name = top ? entry.getPath() : entry.getName();
+      if (name.length() > 30) {
+        name = name.substring(0, 29) + "…";
+      }
+      boolean folder = entry.isDirectory();
+      rows.add(new Row(name, folder ? "›" : "ISO",
+          () -> { if (folder) browse(entry); else addData(entry); }));
+    }
+    if (entries.size() > page) {
+      rows.add(new Row("Más", (firstEntry / page + 1) + "/" + (entries.size() + page - 1) / page,
+          () -> firstEntry = next));
+    }
   }
 
   private void askAccess() {
@@ -233,7 +352,15 @@ public class LauncherActivity extends Activity {
       return;
     }
     if (!hasGame()) {
-      status = gameProblem();
+      String problem = gameProblem();
+      openData();
+      status = problem;
+      return;
+    }
+    try {
+      installUpdate();
+    } catch (IOException e) {
+      status = e.getMessage();
       return;
     }
     List<String> args = new ArrayList<>();
@@ -359,12 +486,16 @@ public class LauncherActivity extends Activity {
         rows.add(toggle("Vibración", VIBRATION, true, "Sí", "No"));
         rows.add(toggle("Registrar rendimiento", PERF, false, "Sí", "No"));
         break;
+      case DATA:
+        dataRows(rows);
+        break;
       case EDIT:
         rows.add(new Row("Instalar Data Packs", pendingCount(), this::installPacks));
         rows.add(text("Instalados: " + installedPacks()));
         rows.add(text("Copia los paquetes (sin descomprimir) en PES2013Recomp/dlc"));
         break;
       case EXTRAS:
+        rows.add(new Row("Añadir datos del juego", null, this::openData));
         rows.add(new Row("Acceso a archivos",
             hasAccess() ? "Concedido" : "Conceder", this::askAccess));
         rows.add(text("Juego: " + GAME_DIR

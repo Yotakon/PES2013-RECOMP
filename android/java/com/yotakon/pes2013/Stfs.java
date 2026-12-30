@@ -54,6 +54,21 @@ final class Stfs {
     }
   }
 
+  /** True when the file is a PES 2013 title update package. */
+  static boolean isTitleUpdate(File file) {
+    try (RandomAccessFile in = new RandomAccessFile(file, "r")) {
+      if (in.length() < 0xA000 || in.readInt() != 0x4C495645) {
+        return false;
+      }
+      in.seek(0x344);
+      int type = in.readInt();
+      in.seek(0x360);
+      return type == 0x000B0000 && in.readInt() == TITLE_ID;
+    } catch (IOException e) {
+      return false;
+    }
+  }
+
   /** Writes every file of the package under {@code target}. */
   static void extract(File file, File target, Progress progress) throws IOException {
     try (RandomAccessFile in = new RandomAccessFile(file, "r")) {

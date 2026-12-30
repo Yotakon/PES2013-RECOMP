@@ -3,7 +3,7 @@
 ## 1.0
 
 - Nombre de la app: PES 2013 Recomp.
-- Menú principal: iniciar partido, configuraciones, editar (Data Packs), extras, créditos y salir.
+- Menú principal: iniciar partido, configuraciones, editar (Data Packs), extras, créditos y salir; con botones Xbox y adaptado a pantallas anchas.
 - Instalación de Data Packs (DLC) desde la carpeta `PES2013Recomp/dlc`.
 - Carpeta única `PES2013Recomp` para juego, partidas, DLC y registros (se mueve lo que había).
 - Copia de la GPU a la CPU bajo demanda: menos trabajo en el hilo gráfico.
@@ -11,6 +11,8 @@
 - Juego del disco de Brasil con la actualización 4 (Ver. 1.04).
 - Idioma a elegir: español (por defecto) o portugués.
 - Teclado propio en pantalla para escribir con mando o táctil.
+- Datos del juego desde la ISO (se extraen) o desde una carpeta (se mueven a `PES2013Recomp`).
+- La actualización 4 viene incluida en la app.
 
 ## 0.7 (build-12)
 - Jugadores visibles.
