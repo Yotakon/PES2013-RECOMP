@@ -59,6 +59,7 @@ jobs:
         if: steps.sdk.outputs.cache-hit != 'true'
         env:
           CCACHE_DIR: ${{ runner.temp }}/sdk-ccache
+          CCACHE_MAXSIZE: 2G
         run: |
           export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/$NDK"
           {

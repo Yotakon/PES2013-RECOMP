@@ -1,5 +1,9 @@
 # Versiones
 
+## 1.5
+
+- El hilo del juego ya no ocupa un núcleo mientras espera el siguiente cuadro (menos calor y consumo).
+
 ## 1.4
 
 - El hilo principal ya no ocupa un núcleo entero esperando eventos (menos calor y consumo).
