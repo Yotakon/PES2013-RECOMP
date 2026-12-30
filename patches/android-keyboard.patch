@@ -1,0 +1,138 @@
+diff --git a/cmake/android/java/dev/rexglue/app/ReXActivity.java b/cmake/android/java/dev/rexglue/app/ReXActivity.java
+index 4cd644e..7660703 100644
+--- a/cmake/android/java/dev/rexglue/app/ReXActivity.java
++++ b/cmake/android/java/dev/rexglue/app/ReXActivity.java
+@@ -123,6 +123,23 @@ public class ReXActivity extends SDLActivity {
+     return null;
+   }
+ 
++  /**
++   * Asks for a line of text with the app's GameKeyboard class and waits. Returns it in UTF-8, or
++   * null when the player cancels or the app has no such class.
++   */
++  static byte[] askText(byte[] title, byte[] initial, int limit) {
++    try {
++      final Object text = Class.forName(getContext().getPackageName() + ".GameKeyboard")
++          .getMethod("ask", android.app.Activity.class, String.class, String.class, int.class)
++          .invoke(null, getContext(), new String(title, StandardCharsets.UTF_8),
++              new String(initial, StandardCharsets.UTF_8), limit);
++      return text != null ? ((String) text).getBytes(StandardCharsets.UTF_8) : null;
++    } catch (Exception e) {
++      Log.e(TAG, "The keyboard failed: " + e);
++      return null;
++    }
++  }
++
+   @Override
+   protected String[] getLibraries() {
+     try {
+diff --git a/src/base/platform/document_android.cpp b/src/base/platform/document_android.cpp
+index 284a583..ec57206 100644
+--- a/src/base/platform/document_android.cpp
++++ b/src/base/platform/document_android.cpp
+@@ -10,6 +10,7 @@
+ 
+ #include "base/platform/document_android.h"
+ 
++#include <optional>
+ #include <algorithm>
+ #include <cerrno>
+ #include <format>
+@@ -34,6 +35,7 @@ struct ActivityBinding {
+   jclass activity = nullptr;
+   jmethodID open_document = nullptr;
+   jmethodID get_document_name = nullptr;
++  jmethodID ask_text = nullptr;
+ };
+ 
+ ActivityBinding& GetActivityBinding() {
+@@ -191,6 +193,36 @@ Result<void> WriteDocument(const std::filesystem::path& uri, std::span<const u8>
+ 
+ }  // namespace rex::platform::detail
+ 
++namespace rex::platform {
++
++__attribute__((visibility("default"))) std::optional<std::string> AskText(const std::string& title,
++                                                                        const std::string& initial,
++                                   int max_length) {
++  std::optional<std::string> answer;
++  detail::CallJava([&](JNIEnv* env, const detail::ActivityBinding& binding) {
++    const auto bytes = [env](const std::string& value) {
++      jbyteArray array = env->NewByteArray(static_cast<jsize>(value.size()));
++      if (array) {
++        env->SetByteArrayRegion(array, 0, static_cast<jsize>(value.size()),
++                                reinterpret_cast<const jbyte*>(value.data()));
++      }
++      return array;
++    };
++    auto* result = static_cast<jbyteArray>(env->CallStaticObjectMethod(
++        binding.activity, binding.ask_text, bytes(title), bytes(initial), max_length));
++    if (env->ExceptionCheck() || !result) {
++      return;
++    }
++    std::string text(static_cast<size_t>(env->GetArrayLength(result)), '\0');
++    env->GetByteArrayRegion(result, 0, static_cast<jsize>(text.size()),
++                            reinterpret_cast<jbyte*>(text.data()));
++    answer = std::move(text);
++  });
++  return answer;
++}
++
++}  // namespace rex::platform
++
+ extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void* /*reserved*/) {
+   auto& binding = rex::platform::detail::GetActivityBinding();
+   JNIEnv* env = nullptr;
+@@ -203,6 +235,7 @@ extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void* /*reserved*/) {
+         env->GetStaticMethodID(activity, "openDocument", "(Ljava/lang/String;Ljava/lang/String;)I");
+     binding.get_document_name =
+         env->GetStaticMethodID(activity, "getDocumentName", "(Ljava/lang/String;)[B");
++    binding.ask_text = env->GetStaticMethodID(activity, "askText", "([B[BI)[B");
+   }
+   if (env->ExceptionCheck()) {
+     env->ExceptionClear();
+diff --git a/src/xam/xam_ui.cpp b/src/xam/xam_ui.cpp
+index ccb10f2..7ee2aff 100644
+--- a/src/xam/xam_ui.cpp
++++ b/src/xam/xam_ui.cpp
+@@ -43,6 +43,18 @@
+ #include "xam/xam_state.h"
+ #include "xam/xam_bodies.h"
+ 
++#ifdef __ANDROID__
++#include <optional>
++#include <string>
++
++namespace rex::platform {
++// Defined in rexbase (document_android.cpp): the app's own keyboard, empty when cancelled.
++__attribute__((visibility("default"))) std::optional<std::string> AskText(const std::string& title,
++                                                                        const std::string& initial,
++                                   int max_length);
++}  // namespace rex::platform
++#endif
++
+ namespace rex {
+ namespace xam {
+ 
+@@ -95,6 +107,21 @@ class PromptShown : public rex::NonCopyable {
+ template <std::invocable<const ui::PromptResult&> F>
+ kernel::X_RESULT XAMPromptAndWait(const ui::PromptConfig& config, const F& complete) {
+   ScopedTitleInputBlock input_block;
++#ifdef __ANDROID__
++  // The text box drawn over the game is tiny on a handheld and the system keyboard covers it.
++  if (config.text_input) {
++    CurrentXAM().IncrementShownPrompts();
++    // max_length counts the terminator.
++    const auto text = rex::platform::AskText(config.title, config.default_text,
++                                             static_cast<int>(config.max_length) - 1);
++    CurrentXAM().DecrementShownPrompts();
++    ui::PromptResult prompt{};
++    prompt.canceled = !text.has_value();
++    prompt.button = 0;
++    prompt.text = text.value_or("");
++    return complete(prompt);
++  }
++#endif
+   auto wait = std::make_shared<PromptWait>();
+   PromptShown shown(*wait);
+   CurrentXAM().GetUI()->ShowPrompt(config, [wait, &complete](const ui::PromptResult& prompt) {

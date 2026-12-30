@@ -107,6 +107,8 @@ class Pes2013App : public rex::app::TitleApp {
     // The game builds textures on the GPU that its CPU then reads back: without the copy the
     // players are invisible. "lazy" (patches/lazy-readback.patch) copies only what the CPU reads.
     REX_TRY_VOID(set("gpu.xenos.readback_resolve", "lazy"));
+    // Spanish unless the launcher says otherwise (XLanguage 5).
+    REX_TRY_VOID(set("kernel.user_language", "5"));
     std::thread(LogThreadCpu).detach();
     return TitleApp::OnConfigure(settings);
   }

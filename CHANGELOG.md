@@ -8,6 +8,9 @@
 - Carpeta única `PES2013Recomp` para juego, partidas, DLC y registros (se mueve lo que había).
 - Copia de la GPU a la CPU bajo demanda: menos trabajo en el hilo gráfico.
 - Registro de rendimiento por fotograma (CPU, hilo gráfico y GPU).
+- Juego del disco de Brasil con la actualización 4 (Ver. 1.04).
+- Idioma a elegir: español (por defecto) o portugués.
+- Teclado propio en pantalla para escribir con mando o táctil.
 
 ## 0.7 (build-12)
 - Jugadores visibles.

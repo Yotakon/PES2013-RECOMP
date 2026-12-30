@@ -12,4 +12,4 @@ out_directory_path = "generated/default"
 includes = []
 
 [entrypoint.functions]
-0x823EABC0 = {}
+0x823ED968 = {}

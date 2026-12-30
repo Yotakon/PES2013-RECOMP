@@ -22,6 +22,7 @@ import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import java.io.File;
+import java.io.RandomAccessFile;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.util.ArrayList;
@@ -37,6 +38,8 @@ public class LauncherActivity extends Activity {
   private static final String SOUND = "sound";
   private static final String VIBRATION = "vibration";
   private static final String PERF = "perf";
+  private static final String SPANISH = "spanish";
+  private static final int MEDIA_ID = 0x5B68C6D5;
 
   private enum Screen { MENU, SETTINGS, EDIT, EXTRAS, CREDITS }
 
@@ -178,7 +181,40 @@ public class LauncherActivity extends Activity {
   }
 
   private boolean hasGame() {
-    return new File(GAME_DIR, "default.xex").isFile();
+    return gameProblem() == null;
+  }
+
+  /** The app was built from the Brazil disc with Title Update 4: null when the folder has both. */
+  private String gameProblem() {
+    File xex = new File(GAME_DIR, "default.xex");
+    if (!xex.isFile()) {
+      return "Falta default.xex en " + GAME_DIR;
+    }
+    if (mediaId(xex) != MEDIA_ID) {
+      return "default.xex no es el del disco de Brasil (media ID 5B68C6D5)";
+    }
+    if (!new File(GAME_DIR, "default.xexp").isFile()) {
+      return "Falta default.xexp (actualización 4) en " + GAME_DIR;
+    }
+    return null;
+  }
+
+  /** The media ID in the execution info of an XEX2 header, or 0. */
+  private static int mediaId(File xex) {
+    try (RandomAccessFile file = new RandomAccessFile(xex, "r")) {
+      file.seek(0x14);
+      int headers = file.readInt();
+      for (int i = 0; i < headers && i < 64; i++) {
+        file.seek(0x18 + 8 * i);
+        if (file.readInt() == 0x00040006) {
+          file.seek(Integer.toUnsignedLong(file.readInt()));
+          return file.readInt();
+        }
+      }
+    } catch (IOException e) {
+      return 0;
+    }
+    return 0;
   }
 
   private void askAccess() {
@@ -196,10 +232,12 @@ public class LauncherActivity extends Activity {
       return;
     }
     if (!hasGame()) {
-      status = "Falta default.xex en " + GAME_DIR;
+      status = gameProblem();
       return;
     }
     List<String> args = new ArrayList<>();
+    // Console language (XLanguage): 5 is Spanish, 9 is Portuguese.
+    args.add("--kernel.user_language=" + (flag(SPANISH, true) ? 5 : 9));
     args.add("--gpu.xenos.present_letterbox=" + flag(ASPECT, true));
     args.add("--gpu.xenos.readback_resolve=" + (flag(LAZY, true) ? "lazy" : "fast"));
     args.add("--apu.mute=" + !flag(SOUND, true));
@@ -311,6 +349,7 @@ public class LauncherActivity extends Activity {
         rows.add(new Row("Salir", null, this::finishAndRemoveTask));
         return rows;
       case SETTINGS:
+        rows.add(toggle("Idioma", SPANISH, true, "Español", "Português"));
         rows.add(toggle("Formato", ASPECT, true,
             "Original (franjas)", "Estirar"));
         rows.add(toggle("Copia GPU a CPU", LAZY, true,
@@ -328,7 +367,7 @@ public class LauncherActivity extends Activity {
         rows.add(new Row("Acceso a archivos",
             hasAccess() ? "Concedido" : "Conceder", this::askAccess));
         rows.add(text("Juego: " + GAME_DIR
-            + (hasGame() ? " (correcto)" : " (falta default.xex)")));
+            + (hasGame() ? " (correcto)" : " (incompleto)")));
         rows.add(text("Partidas y DLC: " + GAME_DIR + "/user"));
         rows.add(text("Rendimiento: con el registro activado, juega un partido y envía logs/perf.csv y logs/cpu.txt"));
         break;
