@@ -1,5 +1,9 @@
 # Versiones
 
+## 1.2
+
+- Corregido un cierre al nombrar los hilos del juego.
+
 ## 1.1
 
 - Copia de GPU a CPU completa por defecto; la copia bajo demanda queda como opción.

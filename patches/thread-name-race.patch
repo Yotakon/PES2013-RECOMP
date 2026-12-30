@@ -1,0 +1,52 @@
+--- a/include/rex/platform/thread.h	2026-12-30 03:22:36.599555561 -0500
++++ b/include/rex/platform/thread.h	2026-12-30 03:22:36.668019112 -0500
+@@ -19,6 +19,7 @@
+ #include <cstddef>
+ #include <cstdint>
+ #include <memory>
++#include <mutex>
+ #include <stop_token>
+ #include <string>
+ #include <string_view>
+@@ -176,7 +177,12 @@
+   const std::string& GetName() const { return name_; }
+ 
+   /** Names the thread for debuggers and logs. */
+-  virtual void SetName(std::string name) { name_ = std::move(name); }
++  virtual void SetName(std::string name) {
++    // A starting thread and a title that names it can get here at once, and two assignments to one
++    // string free its buffer twice.
++    std::lock_guard<std::mutex> lock(name_mutex_);
++    name_ = std::move(name);
++  }
+ 
+   virtual i32 GetPriority() = 0;
+ 
+@@ -249,6 +255,7 @@
+ 
+  protected:
+   std::string name_;
++  std::mutex name_mutex_;
+ };
+ 
+ namespace detail {
+--- a/src/kernel/kernel_thread.cpp	2026-12-30 03:22:36.607104349 -0500
++++ b/src/kernel/kernel_thread.cpp	2026-12-30 03:26:13.169047408 -0500
+@@ -477,9 +477,15 @@
+ 
+     rex::platform::SetCallerThreadID(GetHandle());
+ 
+-    thread_->SetName(thread_name_);
++    // SetName() may be writing the name from the thread that names this one.
++    std::string start_name;
++    {
++      std::lock_guard<std::mutex> lock(thread_lock_);
++      start_name = thread_name_;
++    }
++    thread_->SetName(start_name);
+ 
+-    REX_PROFILE_THREAD(thread_name_.c_str());
++    REX_PROFILE_THREAD(start_name.c_str());
+     REX_PERF_INC("active_threads");
+ 
+     current_thread_tls = this;
