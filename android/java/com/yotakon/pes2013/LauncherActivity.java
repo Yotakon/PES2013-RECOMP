@@ -26,7 +26,6 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
 
 /** Main menu shown before the game: settings, Data Packs and information. */
 public class LauncherActivity extends Activity {
@@ -39,7 +38,7 @@ public class LauncherActivity extends Activity {
   private static final String VIBRATION = "vibration";
   private static final String PERF = "perf";
 
-  private enum Screen { MENU, GRAPHICS, AUDIO, CONTROLS, PERFORMANCE, DLC, DATA, INFO }
+  private enum Screen { MENU, SETTINGS, EDIT, EXTRAS, CREDITS }
 
   /** A menu tile or a settings line. Rows without an action are text only. */
   private static final class Row {
@@ -55,7 +54,6 @@ public class LauncherActivity extends Activity {
   }
 
   private SharedPreferences prefs;
-  private boolean spanish;
   private Screen screen = Screen.MENU;
   private int focus;
   private int menuFocus;
@@ -67,7 +65,6 @@ public class LauncherActivity extends Activity {
   protected void onCreate(Bundle state) {
     super.onCreate(state);
     prefs = getSharedPreferences("launcher", MODE_PRIVATE);
-    spanish = Locale.getDefault().getLanguage().equals("es");
     view = new MenuView(this);
     setContentView(view);
   }
@@ -96,8 +93,7 @@ public class LauncherActivity extends Activity {
     File game = new File(GAME_DIR);
     File old = new File(OLD_GAME_DIR);
     if (!game.exists() && old.isDirectory() && !old.renameTo(game)) {
-      status = tr("Renombra la carpeta PES2013 a PES2013Recomp",
-          "Rename the PES2013 folder to PES2013Recomp");
+      status = "Renombra la carpeta PES2013 a PES2013Recomp";
       return;
     }
     File from = new File(getExternalFilesDir(null), "pes2013/user");
@@ -106,7 +102,7 @@ public class LauncherActivity extends Activity {
       return;
     }
     importing = true;
-    status = tr("Moviendo partidas…", "Moving saves…");
+    status = "Moviendo partidas…";
     new Thread(() -> {
       File work = new File(game, "user_tmp");
       String result;
@@ -116,9 +112,9 @@ public class LauncherActivity extends Activity {
         if (!work.renameTo(to)) {
           throw new IOException(to.toString());
         }
-        result = tr("Partidas copiadas a PES2013Recomp/user", "Saves copied to PES2013Recomp/user");
+        result = "Partidas copiadas a PES2013Recomp/user";
       } catch (IOException e) {
-        result = tr("No se pudieron copiar las partidas: ", "Could not copy the saves: ")
+        result = "No se pudieron copiar las partidas: "
             + e.getMessage();
       }
       importing = false;
@@ -138,10 +134,6 @@ public class LauncherActivity extends Activity {
     } else {
       Files.copy(from.toPath(), to.toPath());
     }
-  }
-
-  private String tr(String es, String en) {
-    return spanish ? es : en;
   }
 
   private boolean flag(String key, boolean fallback) {
@@ -168,7 +160,7 @@ public class LauncherActivity extends Activity {
   }
 
   private Row back() {
-    return new Row(tr("Volver", "Back"), null, this::goBack);
+    return new Row("Volver", null, this::goBack);
   }
 
   private void goBack() {
@@ -196,7 +188,7 @@ public class LauncherActivity extends Activity {
 
   private void startGame() {
     if (importing) {
-      status = tr("Espera a que termine la copia.", "Wait for the copy to finish.");
+      status = "Espera a que termine la copia.";
       return;
     }
     if (!hasAccess()) {
@@ -204,7 +196,7 @@ public class LauncherActivity extends Activity {
       return;
     }
     if (!hasGame()) {
-      status = tr("Falta default.xex en " + GAME_DIR, "default.xex is missing in " + GAME_DIR);
+      status = "Falta default.xex en " + GAME_DIR;
       return;
     }
     List<String> args = new ArrayList<>();
@@ -256,7 +248,7 @@ public class LauncherActivity extends Activity {
     }
     List<File> packs = pendingPacks();
     if (packs.isEmpty()) {
-      status = tr("No hay paquetes nuevos en PES2013Recomp/dlc", "No new packages in PES2013Recomp/dlc");
+      status = "No hay paquetes nuevos en PES2013Recomp/dlc";
       return;
     }
     importing = true;
@@ -270,13 +262,13 @@ public class LauncherActivity extends Activity {
           delete(work);
           final int number = done + 1;
           if (new File(GAME_DIR).getUsableSpace() < pack.length()) {
-            throw new IOException(tr("sin espacio libre", "not enough free space"));
+            throw new IOException("sin espacio libre");
           }
-          Stfs.extract(pack, work, (at, total) -> show(tr("Instalando ", "Installing ") + number
+          Stfs.extract(pack, work, (at, total) -> show("Instalando " + number
               + "/" + packs.size() + " · " + at * 100 / Math.max(total, 1) + "%"));
           contentRoot().mkdirs();
           if (!work.renameTo(new File(contentRoot(), pack.getName()))) {
-            throw new IOException(tr("no se pudo mover", "could not move"));
+            throw new IOException("no se pudo mover");
           }
           done++;
         }
@@ -285,7 +277,7 @@ public class LauncherActivity extends Activity {
       }
       delete(work);
       importing = false;
-      show(error == null ? tr("Instalados: ", "Installed: ") + done : "Error: " + error);
+      show(error == null ? "Instalados: " + done : "Error: " + error);
     }).start();
   }
 
@@ -308,64 +300,43 @@ public class LauncherActivity extends Activity {
 
   private List<Row> rows() {
     List<Row> rows = new ArrayList<>();
-    String yes = tr("Sí", "On");
-    String no = tr("No", "Off");
     switch (screen) {
       case MENU:
-        rows.add(new Row(tr("Iniciar juego", "Start game"), null, this::startGame));
-        rows.add(open(tr("Gráficos", "Graphics"), Screen.GRAPHICS));
-        rows.add(open(tr("Audio", "Audio"), Screen.AUDIO));
-        rows.add(open(tr("Controles", "Controls"), Screen.CONTROLS));
-        rows.add(open(tr("Rendimiento", "Performance"), Screen.PERFORMANCE));
-        rows.add(open("Data Packs (DLC)", Screen.DLC));
-        rows.add(open(tr("Datos", "Data"), Screen.DATA));
-        rows.add(open(tr("Información", "About"), Screen.INFO));
-        rows.add(new Row(tr("Salir", "Exit"), null, this::finishAndRemoveTask));
+        // In the order of the tiles painted on the background.
+        rows.add(new Row("Iniciar partido", null, this::startGame));
+        rows.add(open("Configuraciones", Screen.SETTINGS));
+        rows.add(open("Editar", Screen.EDIT));
+        rows.add(open("Extras", Screen.EXTRAS));
+        rows.add(open("Créditos", Screen.CREDITS));
+        rows.add(new Row("Salir", null, this::finishAndRemoveTask));
         return rows;
-      case GRAPHICS:
-        rows.add(toggle(tr("Formato", "Aspect"), ASPECT, true,
-            tr("Original (franjas)", "Original (bars)"), tr("Estirar", "Stretch")));
-        rows.add(toggle(tr("Copia GPU a CPU", "GPU to CPU copy"), LAZY, true,
-            tr("Bajo demanda", "On demand"), tr("Completa", "Full")));
-        rows.add(text(tr("«Completa» es el modo anterior: úsalo si ves fallos de imagen.",
-            "“Full” is the previous mode: use it if the picture breaks.")));
+      case SETTINGS:
+        rows.add(toggle("Formato", ASPECT, true,
+            "Original (franjas)", "Estirar"));
+        rows.add(toggle("Copia GPU a CPU", LAZY, true,
+            "Bajo demanda", "Completa"));
+        rows.add(toggle("Sonido", SOUND, true, "Sí", "No"));
+        rows.add(toggle("Vibración", VIBRATION, true, "Sí", "No"));
+        rows.add(toggle("Registrar rendimiento", PERF, false, "Sí", "No"));
         break;
-      case AUDIO:
-        rows.add(toggle(tr("Sonido", "Sound"), SOUND, true, yes, no));
+      case EDIT:
+        rows.add(new Row("Instalar Data Packs", pendingCount(), this::installPacks));
+        rows.add(text("Instalados: " + installedPacks()));
+        rows.add(text("Copia los paquetes (sin descomprimir) en PES2013Recomp/dlc"));
         break;
-      case CONTROLS:
-        rows.add(toggle(tr("Vibración", "Vibration"), VIBRATION, true, yes, no));
-        rows.add(text(tr("El mando se usa como el de Xbox 360, botón por botón.",
-            "The gamepad maps button for button to the Xbox 360 one.")));
+      case EXTRAS:
+        rows.add(new Row("Acceso a archivos",
+            hasAccess() ? "Concedido" : "Conceder", this::askAccess));
+        rows.add(text("Juego: " + GAME_DIR
+            + (hasGame() ? " (correcto)" : " (falta default.xex)")));
+        rows.add(text("Partidas y DLC: " + GAME_DIR + "/user"));
+        rows.add(text("Rendimiento: con el registro activado, juega un partido y envía logs/perf.csv y logs/cpu.txt"));
         break;
-      case PERFORMANCE:
-        rows.add(toggle(tr("Registrar rendimiento", "Record performance"), PERF, false, yes, no));
-        rows.add(text(tr("Juega un partido y envía PES2013Recomp/logs/perf.csv y cpu.txt",
-            "Play a match and send PES2013Recomp/logs/perf.csv and cpu.txt")));
-        break;
-      case DLC:
-        rows.add(new Row(tr("Instalar paquetes", "Install packages"),
-            pendingCount(), this::installPacks));
-        rows.add(text(tr("Instalados: ", "Installed: ") + installedPacks()));
-        rows.add(text(tr("Copia los Data Packs (archivos sin descomprimir) en PES2013Recomp/dlc",
-            "Copy the Data Packs (the package files) into PES2013Recomp/dlc")));
-        break;
-      case DATA:
-        rows.add(new Row(tr("Acceso a archivos", "File access"),
-            hasAccess() ? tr("Concedido", "Granted") : tr("Conceder", "Grant"), this::askAccess));
-        rows.add(text(tr("Juego: ", "Game: ") + GAME_DIR
-            + (hasGame() ? tr(" (correcto)", " (found)") : tr(" (falta default.xex)",
-                " (default.xex missing)"))));
-        rows.add(text(tr("Partidas y DLC: ", "Saves and DLC: ") + GAME_DIR + "/user"));
-        break;
-      case INFO:
+      case CREDITS:
         rows.add(text("PES 2013 Recomp " + version()));
-        rows.add(text(tr("Recompilación estática con ReXGlue SDK (BSD-3), de Tom Clay.",
-            "Static recompilation with ReXGlue SDK (BSD-3), by Tom Clay.")));
-        rows.add(text(tr("Basado en el trabajo del proyecto Xenia. Entrada y ventana: SDL.",
-            "Builds on the Xenia project. Input and window: SDL.")));
-        rows.add(text(tr("PES 2013 es de Konami. Se necesita tu propia copia del juego.",
-            "PES 2013 belongs to Konami. You need your own copy of the game.")));
+        rows.add(text("Recompilación estática con ReXGlue SDK (BSD-3), de Tom Clay."));
+        rows.add(text("Basado en el trabajo del proyecto Xenia. Entrada y ventana: SDL."));
+        rows.add(text("PES 2013 es de Konami. Se necesita tu propia copia del juego."));
         break;
     }
     rows.add(back());
@@ -374,7 +345,7 @@ public class LauncherActivity extends Activity {
 
   private String pendingCount() {
     int count = hasAccess() ? pendingPacks().size() : 0;
-    return count + tr(" nuevos", " new");
+    return count + " nuevos";
   }
 
   private String version() {
@@ -406,7 +377,7 @@ public class LauncherActivity extends Activity {
   }
 
   private boolean key(int code) {
-    int columns = screen == Screen.MENU ? 2 : 1;
+    int columns = screen == Screen.MENU ? 3 : 1;
     switch (code) {
       case KeyEvent.KEYCODE_DPAD_UP:
         move(-columns);
@@ -415,12 +386,12 @@ public class LauncherActivity extends Activity {
         move(columns);
         return true;
       case KeyEvent.KEYCODE_DPAD_LEFT:
-        if (columns == 2) {
+        if (columns > 1) {
           move(-1);
         }
         return true;
       case KeyEvent.KEYCODE_DPAD_RIGHT:
-        if (columns == 2) {
+        if (columns > 1) {
           move(1);
         }
         return true;
@@ -447,10 +418,17 @@ public class LauncherActivity extends Activity {
     return super.dispatchKeyEvent(event);
   }
 
-  /** The menu, drawn on a 1672x941 canvas scaled to the screen. */
+  /**
+   * The menu, on a 1672x941 canvas scaled to the screen. The background is the finished main menu;
+   * only the focus and the panels of the other screens are drawn over it.
+   */
   private final class MenuView extends View {
     private static final float WIDTH = 1672;
     private static final float HEIGHT = 941;
+    // The six tiles painted on the background.
+    private final float[][] tiles = {
+        {95, 240, 593, 516}, {608, 241, 1075, 515}, {1097, 241, 1577, 515},
+        {97, 533, 590, 783}, {608, 533, 1078, 783}, {1097, 533, 1577, 783}};
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
     private final Bitmap photo;
     private final List<RectF> boxes = new ArrayList<>();
@@ -482,78 +460,72 @@ public class LauncherActivity extends Activity {
         paint.setAlpha(255);
         canvas.drawBitmap(photo, null, new RectF(0, 0, WIDTH, HEIGHT), paint);
       }
-      paint.setShader(new LinearGradient(660, 0, 980, 0, 0x0002060F, 0xF202060F,
-          Shader.TileMode.CLAMP));
-      canvas.drawRect(660, 0, WIDTH, HEIGHT, paint);
-      paint.setShader(null);
-
-      paint.setTypeface(Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD_ITALIC));
-      paint.setColor(0xFFFFFFFF);
-      paint.setTextSize(88);
-      canvas.drawText("PES 2013", 900, 130, paint);
-      paint.setColor(0xFF35D6F0);
-      paint.setTextSize(44);
-      canvas.drawText("RECOMP", 1345, 130, paint);
-      canvas.drawRect(900, 154, 1632, 160, paint);
 
       List<Row> rows = rows();
       boxes.clear();
       if (screen == Screen.MENU) {
-        for (int i = 0; i < rows.size(); i++) {
-          // Start spans both columns, the rest pair up under it.
-          RectF box = i == 0 ? new RectF(900, 200, 1632, 332)
-              : tile((i - 1) % 2, (i - 1) / 2);
-          boxes.add(box);
-          drawRow(canvas, rows.get(i), box, i == focus, i == 0 ? 48 : 36);
+        for (float[] tile : tiles) {
+          boxes.add(new RectF(tile[0], tile[1], tile[2], tile[3]));
         }
+        glow(canvas, boxes.get(focus));
       } else {
-        float y = 200;
+        // Covers the tiles, between the logo and the footer.
+        paint.setColor(0xE6040B1E);
+        canvas.drawRect(0, 215, WIDTH, 855, paint);
+        float y = 232;
         for (int i = 0; i < rows.size(); i++) {
           Row row = rows.get(i);
           if (row.action == null) {
             y = drawWrapped(canvas, row.label, y);
             boxes.add(new RectF());
           } else {
-            RectF box = new RectF(900, y, 1632, y + 96);
+            RectF box = new RectF(336, y, 1336, y + 82);
             boxes.add(box);
-            drawRow(canvas, row, box, i == focus, 34);
-            y += 112;
+            drawRow(canvas, row, box, i == focus);
+            y += 96;
           }
         }
       }
 
-      paint.setTypeface(Typeface.SANS_SERIF);
+      paint.setTypeface(Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD_ITALIC));
       paint.setTextSize(28);
       paint.setColor(0xFFFFD84D);
-      canvas.drawText(status, 900, 880, paint);
-      paint.setColor(0xFFB8C7D9);
-      canvas.drawText(tr("A: aceptar   B: volver", "A: select   B: back"), 900, 920, paint);
+      canvas.drawText(status, (WIDTH - paint.measureText(status)) / 2, 838, paint);
       canvas.restore();
     }
 
-    private RectF tile(int column, int line) {
-      float x = 900 + column * 372;
-      float y = 350 + line * 118;
-      return new RectF(x, y, x + 360, y + 102);
+    // The blue frame of the selected tile.
+    private void glow(Canvas canvas, RectF box) {
+      paint.setStyle(Paint.Style.STROKE);
+      int[][] layers = {{22, 0x30177BFF}, {15, 0x66177BFF}, {9, 0xFF1F6BFF}, {3, 0xFFE4F4FF}};
+      for (int[] layer : layers) {
+        paint.setStrokeWidth(layer[0]);
+        paint.setColor(layer[1]);
+        canvas.drawRoundRect(box, 9, 9, paint);
+      }
+      paint.setStyle(Paint.Style.FILL);
     }
 
-    private void drawRow(Canvas canvas, Row row, RectF box, boolean focused, float size) {
-      paint.setColor(focused ? 0xF21AA7D8 : 0xCC0B2444);
-      canvas.drawRoundRect(box, 14, 14, paint);
-      paint.setStyle(Paint.Style.STROKE);
-      paint.setStrokeWidth(focused ? 5 : 2);
-      paint.setColor(focused ? 0xFFFFFFFF : 0xFF2F7FC4);
-      canvas.drawRoundRect(box, 14, 14, paint);
-      paint.setStyle(Paint.Style.FILL);
-      paint.setTypeface(Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD));
+    private void drawRow(Canvas canvas, Row row, RectF box, boolean focused) {
+      paint.setColor(focused ? 0xFF0B3FC4 : 0xF00A1122);
+      canvas.drawRoundRect(box, 9, 9, paint);
+      if (focused) {
+        glow(canvas, box);
+      } else {
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(3);
+        paint.setColor(0xFF9EB0C4);
+        canvas.drawRoundRect(box, 9, 9, paint);
+        paint.setStyle(Paint.Style.FILL);
+      }
+      paint.setTypeface(Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD_ITALIC));
       paint.setColor(0xFFFFFFFF);
-      paint.setTextSize(size);
-      float baseline = box.centerY() + size * 0.35f;
-      canvas.drawText(row.label, box.left + 28, baseline, paint);
+      paint.setTextSize(36);
+      float baseline = box.centerY() + 13;
+      canvas.drawText(row.label.toUpperCase(), box.left + 30, baseline, paint);
       if (row.value != null) {
-        paint.setTypeface(Typeface.SANS_SERIF);
-        paint.setColor(focused ? 0xFFFFFFFF : 0xFF6FE3FF);
-        canvas.drawText(row.value, box.right - 28 - paint.measureText(row.value), baseline, paint);
+        paint.setColor(focused ? 0xFFFFFFFF : 0xFF6FB6FF);
+        canvas.drawText(row.value, box.right - 30 - paint.measureText(row.value), baseline, paint);
       }
     }
 
@@ -563,7 +535,7 @@ public class LauncherActivity extends Activity {
       paint.setColor(0xFFDCE7F5);
       int start = 0;
       while (start < value.length()) {
-        int end = start + paint.breakText(value, start, value.length(), true, 720, null);
+        int end = start + paint.breakText(value, start, value.length(), true, 988, null);
         if (end < value.length()) {
           int space = value.lastIndexOf(' ', end);
           if (space > start) {
@@ -571,10 +543,10 @@ public class LauncherActivity extends Activity {
           }
         }
         y += 40;
-        canvas.drawText(value, start, end, 906, y, paint);
+        canvas.drawText(value, start, end, 342, y, paint);
         start = end;
       }
-      return y + 24;
+      return y + 26;
     }
 
     @Override
