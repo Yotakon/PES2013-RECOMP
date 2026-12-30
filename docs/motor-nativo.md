@@ -24,13 +24,16 @@ Cada parte se entrega en un APK y se valida en la Retroid Pocket 5 (Snapdragon 8
 
 ## Identificación de shaders (saque inicial, omitiendo uno a uno)
 
-| Vértices (hash) | Qué dibuja | Notas |
-|---|---|---|
-| ae7e789b423f7aea | Césped y estructura del estadio | 18 dibujos, sin esqueleto; falta separar césped por shader de píxel |
-| 0cab48b320e066ab | Árbitro / personajes con esqueleto | 40 dibujos, 229k índices |
-| 17b0bd665b05fff3 | Sombras en el césped | superficie 1040 sin MSAA, 80 dibujos |
-| c100674e8f2cab16 | Público | |
-| 06732bd7a947f2f1 | Textura del público (fuera de pantalla) | superficies 1040 y 560 |
+| Elemento | Shader de vértices | Shader de píxel | Notas |
+|---|---|---|---|
+| Césped | ae7e789b423f7aea | 34c88b76a7a0b696 | 1 dibujo por mosaico, 3585 índices, 2 texturas |
+| Resto del estadio | ae7e789b423f7aea | 1fdf11d6e9ec7544 | |
+| Cuerpo de jugadores | ab9b0a69758aa661 | 2de64e30 | |
+| Pelo | fd2bd3e7217eeae2 | a55e0785 | |
+| Balón | db45eadc2dfc44e9 | 4cf7fd10 / 45878a80 | el píxel cambia según el estadio |
+| Árbitro y personas con esqueleto | 0cab48b320e066ab | c09f9023 | |
+| Sombras en el césped | 17b0bd665b05fff3 | ead5fa2b | superficie 1040 sin MSAA |
+| Público | c100674e8f2cab16 | 8068295f | |
 
 La pasada principal se envía dos veces (mosaicos de 640x720 por el límite de la EDRAM): los 91 dibujos del primer mosaico se repiten idénticos en el segundo. Dibujarla una sola vez a 1280x720 es la primera ganancia del motor.
 
