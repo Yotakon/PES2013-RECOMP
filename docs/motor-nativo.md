@@ -82,3 +82,17 @@ Pitch 1280 no cabe en la EDRAM emulada (2 x 1440 mosaicos > 2048), así que P13V
 3. En el mosaico 1, no dibujar.
 
 Riesgo a comprobar: paquetes de estado con predicado propios de un solo mosaico.
+
+## Repetir un cuadro en PC (`tools/pc-frame-replay.patch`)
+
+Herramienta solo para PC: graba un cuadro del juego y lo repite en bucle, para comparar P13VK
+contra la imagen de referencia sin navegar de nuevo hasta el partido. No va en `patches/` (no entra
+en el APK). Se aplica sobre el SDK ya parcheado.
+
+- Grabar: `P13_CAPTURE=cuadro.p13` + `--gpu.xenos.readback_resolve=full`; `touch /tmp/p13capture` en la escena.
+- Repetir: `P13_REPLAY=cuadro.p13` + el mismo flag. En el quinto cuadro detiene los hilos del juego,
+  restaura memoria y registros y repite los paquetes PM4; registra el tiempo cada 10 cuadros.
+- El archivo contiene memoria del juego: nunca se sube al repo público.
+
+Comprobado: el título y un cuadro 3D (jugadores, césped, tribunas) se ven como en el juego, y tres
+capturas de pantalla de la repetición del cuadro 3D son idénticas píxel a píxel.
