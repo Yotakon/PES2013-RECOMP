@@ -96,3 +96,15 @@ en el APK). Se aplica sobre el SDK ya parcheado.
 
 Comprobado: el título y un cuadro 3D (jugadores, césped, tribunas) se ven como en el juego, y tres
 capturas de pantalla de la repetición del cuadro 3D son idénticas píxel a píxel.
+
+## Paso único (`tools/p13-single-pass.patch`, activo con `P13_SINGLE=1`)
+
+Se aplica en PC encima de `pc-frame-replay.patch`. Aún no está en `patches/`.
+
+- El tile izquierdo se dibuja en imágenes de 1280 de ancho (2x MSAA); el derecho no se dibuja.
+- Antes de cada resolve se copia la mitad correspondiente a los destinos de 640, y la entrega al
+  juego no cambia.
+- Comprobado en el cuadro 3D grabado (presentación previa al partido): imagen idéntica píxel a píxel.
+- En PC (llvmpipe, render por CPU) es más lento: ~1,1 s por cuadro frente a ~0,9 s. Sospecha, sin
+  medir por separado: las copias MSAA de carga y guardado. Falta quitarlas y medir en el 865.
+- Sin comprobar: un cuadro de juego en movimiento, donde los dos tiles no dibujan lo mismo.

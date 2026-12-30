@@ -1,0 +1,379 @@
+--- a/src/gpu/xenos/command_processor.cpp
++++ b/src/gpu/xenos/command_processor.cpp
+@@ -972,7 +972,11 @@
+   }
+ 
+   if (packet & 1) {
+-    bool any_pass = (bin_select_ & bin_mask_) != 0;
++    u64 select = bin_select_;
++    if (opcode == PM4_DRAW_INDX || opcode == PM4_DRAW_INDX_2) {
++      select |= P13ExtraBinSelect();
++    }
++    bool any_pass = (select & bin_mask_) != 0;
+     if (!any_pass || opcode == PM4_XE_SWAP) {
+       reader->AdvanceRead(count * sizeof(u32));
+       return true;
+--- a/src/gpu/xenos/command_processor.h
++++ b/src/gpu/xenos/command_processor.h
+@@ -329,6 +329,8 @@
+    *
+    * @return True when the packet executed.
+    */
++  /** P13VK: bin select bits the next draws pass besides the current ones. */
++  virtual u64 P13ExtraBinSelect() const { return 0; }
+   bool ExecutePacketType3(memory::RingBuffer* reader, u32 packet);
+   bool ExecutePacketType3_ME_INIT(memory::RingBuffer* reader, u32 packet, u32 count);
+   bool ExecutePacketType3_NOP(memory::RingBuffer* reader, u32 packet, u32 count);
+--- a/src/gpu/xenos/host/vulkan/functions/device_1_0.inc
++++ b/src/gpu/xenos/host/vulkan/functions/device_1_0.inc
+@@ -23,6 +23,7 @@
+ REX_VK_FUNCTION(vkCmdClearColorImage)
+ REX_VK_FUNCTION(vkCmdCopyBuffer)
+ REX_VK_FUNCTION(vkCmdCopyBufferToImage)
++REX_VK_FUNCTION(vkCmdCopyImage)
+ REX_VK_FUNCTION(vkCmdCopyImageToBuffer)
+ REX_VK_FUNCTION(vkCmdCopyQueryPoolResults)
+ REX_VK_FUNCTION(vkCmdDispatch)
+--- a/src/gpu/xenos/vulkan/command_processor.cpp
++++ b/src/gpu/xenos/vulkan/command_processor.cpp
+@@ -3164,8 +3164,39 @@
+   return pipeline_cache_->LoadShader(shader_type, host_address, dword_count);
+ }
+ 
++// The game's two tiles are 640x720 each, with 2x MSAA.
++constexpr u32 kP13TileWidth = 640, kP13Rows = 720;
++
++int VulkanCommandProcessor::P13Tile() const {
++  static const bool enabled = getenv("P13_SINGLE") != nullptr;
++  if (!enabled ||
++      render_target_cache_->GetPath() != RenderTargetCache::Path::kHostRenderTargets ||
++      texture_cache_->IsDrawResolutionScaled()) {
++    return -1;
++  }
++  auto surface = register_file_->Get<xenos::reg::RB_SURFACE_INFO>();
++  if (surface.surface_pitch != kP13TileWidth || surface.msaa_samples != xenos::MSAASamples::k2X) {
++    return -1;
++  }
++  if ((bin_select_ & 0xF) == 0x3) {
++    return 0;
++  }
++  return (bin_select_ & 0xF) == 0xC ? 1 : -1;
++}
++
+ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, u32 index_count,
+                                        IndexBuffer* index_buffer_info, bool major_mode_explicit) {
++  const int p13_tile = P13Tile();
++  if (p13_tile == 1 && p13_pass_) {
++    // The wide targets already hold what the right tile would draw.
++    return true;
++  }
++  p13_wide_ = p13_tile == 0;
++  // Another pass, or the next frame's tiles after these.
++  if (p13_pass_ && (p13_tile < 0 || (p13_tile == 0 && p13_right_stored_))) {
++    p13_pass_ = false;
++    render_target_cache_->P13EndPass();
++  }
+   ++diag_draws;
+   const xenos::RegisterFile& regs = *register_file_;
+   auto draw_fail = [&](const char* stage) {
+@@ -3646,9 +3677,25 @@
+   }
+ 
+   // Barriers submit after all commands that may dispatch or copy, then the render pass resumes.
++  const VulkanRenderTargetCache::Framebuffer* draw_framebuffer =
++      render_target_cache_->GetLastUpdateFramebuffer();
++  if (p13_wide_) {
++    if (!p13_pass_) {
++      p13_pass_ = true;
++      p13_right_stored_ = false;
++      static int p13_passes = 0;
++      if (p13_passes++ % 20 == 0) {
++        REXGPU_ERROR("p13: wide pass {}", p13_passes);
++      }
++    }
++    p13_dirty_[0] = p13_dirty_[1] = true;
++    draw_framebuffer = render_target_cache_->P13WideFramebuffer(kP13Rows);
++    if (!draw_framebuffer) {
++      return draw_fail("p13_wide_framebuffer");
++    }
++  }
+   SubmitBarriersAndEnterRenderTargetCacheRenderPass(
+-      render_target_cache_->GetLastUpdateRenderPass(),
+-      render_target_cache_->GetLastUpdateFramebuffer());
++      render_target_cache_->GetLastUpdateRenderPass(), draw_framebuffer);
+ 
+   if (debug_markers_enabled_) {
+     InsertDebugMarker(debug_markers::DrawLabel(
+@@ -3977,6 +4024,13 @@
+                                          : std::string());
+   DebugMarkerScope debug_marker_scope{*this};
+ 
++  const int p13_tile = P13Tile();
++  if (p13_tile >= 0 && p13_pass_ && p13_dirty_[p13_tile]) {
++    render_target_cache_->P13StoreHalf(p13_tile, kP13Rows);
++    p13_dirty_[p13_tile] = false;
++    p13_right_stored_ |= p13_tile == 1;
++  }
++
+   // Traps need 4 KiB host pages; elsewhere "lazy" copies eagerly, as "fast" does.
+   if (GetXenosSettings().readback_resolve.Get() == "lazy" && sysconf(_SC_PAGESIZE) == 0x1000 &&
+       !texture_cache_->IsDrawResolutionScaled()) {
+@@ -5594,6 +5648,10 @@
+   scissor_rect.offset.y = static_cast<i32>(scissor.offset[1]);
+   scissor_rect.extent.width = scissor.extent[0];
+   scissor_rect.extent.height = scissor.extent[1];
++  // The guest clips to its tile; the wide targets take both.
++  if (p13_wide_ && scissor_rect.offset.x + scissor_rect.extent.width == kP13TileWidth) {
++    scissor_rect.extent.width += kP13TileWidth;
++  }
+   SetScissor(scissor_rect);
+ 
+   if (render_target_cache_->GetPath() == RenderTargetCache::Path::kHostRenderTargets) {
+--- a/src/gpu/xenos/vulkan/command_processor.h
++++ b/src/gpu/xenos/vulkan/command_processor.h
+@@ -310,6 +310,17 @@
+   bool IssueDraw(xenos::PrimitiveType prim_type, u32 index_count, IndexBuffer* index_buffer_info,
+                  bool major_mode_explicit) override;
+   bool IssueCopy() override;
++  /** While drawing wide, draws predicated to the right tile alone pass too. */
++  u64 P13ExtraBinSelect() const override { return p13_wide_ ? 0xC : 0; }
++  /** 0 for the left tile of a tiled 1280 wide pass, 1 for the right one, -1 otherwise. */
++  int P13Tile() const;
++  /** The wide targets hold a pass not yet stored in full. */
++  bool p13_pass_ = false;
++  /** The current draw goes to the wide targets. */
++  bool p13_wide_ = false;
++  /** A half has wide draws its guest-pitch target lacks. */
++  bool p13_dirty_[2] = {};
++  bool p13_right_stored_ = false;
+ 
+  private:
+   struct CommandBuffer {
+--- a/src/gpu/xenos/vulkan/deferred_command_buffer.cpp
++++ b/src/gpu/xenos/vulkan/deferred_command_buffer.cpp
+@@ -178,6 +178,13 @@
+                                 rex::RoundUpPow2(sizeof(ArgsVkCopyBuffer), alignof(VkBufferCopy))));
+       } break;
+ 
++      case Command::kVkCopyImage: {
++        auto& args = *reinterpret_cast<const ArgsVkCopyImage*>(stream);
++        mark(scope);
++        dfn.vkCmdCopyImage(command_buffer, args.src, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
++                           args.dst, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &args.region);
++      } break;
++
+       case Command::kVkCopyBufferToImage: {
+         auto& args = *reinterpret_cast<const ArgsVkCopyBufferToImage*>(stream);
+         mark(scope);
+--- a/src/gpu/xenos/vulkan/deferred_command_buffer.h
++++ b/src/gpu/xenos/vulkan/deferred_command_buffer.h
+@@ -237,6 +237,14 @@
+     args.region_count = region_count;
+     return reinterpret_cast<VkBufferCopy*>(args_ptr + header_size);
+   }
++  /** One region, with the images in the transfer layouts. */
++  void CmdVkCopyImage(VkImage src, VkImage dst, const VkImageCopy& region) {
++    auto& args = *reinterpret_cast<ArgsVkCopyImage*>(
++        WriteCommand(Command::kVkCopyImage, sizeof(ArgsVkCopyImage)));
++    args.src = src;
++    args.dst = dst;
++    args.region = region;
++  }
+   void CmdVkCopyBuffer(VkBuffer src_buffer, VkBuffer dst_buffer, u32 region_count,
+                        const VkBufferCopy* regions) {
+     std::memcpy(CmdVkCopyBufferEmplace(src_buffer, dst_buffer, region_count), regions,
+@@ -446,6 +454,7 @@
+     kVkClearColorImage,
+     kVkCopyBuffer,
+     kVkCopyBufferToImage,
++    kVkCopyImage,
+     kVkCopyQueryPoolResults,
+     kVkDispatch,
+     kVkDraw,
+@@ -569,6 +578,12 @@
+     static_assert(alignof(VkImageSubresourceRange) <= alignof(uintmax_t));
+   };
+ 
++  struct ArgsVkCopyImage {
++    VkImage src;
++    VkImage dst;
++    VkImageCopy region;
++  };
++
+   struct ArgsVkCopyBuffer {
+     VkBuffer src_buffer;
+     VkBuffer dst_buffer;
+--- a/src/gpu/xenos/vulkan/render_target_cache.cpp
++++ b/src/gpu/xenos/vulkan/render_target_cache.cpp
+@@ -991,6 +991,8 @@
+   }
+   framebuffers_.clear();
+   DestroyQueuedFramebuffers(UINT64_MAX);
++  p13_loaded_.clear();
++  p13_wide_.clear();
+ 
+   last_update_render_pass_ = VK_NULL_HANDLE;
+   for (const auto& render_pass_pair : render_passes_) {
+@@ -1039,6 +1041,8 @@
+   }
+   framebuffers_.clear();
+   DestroyQueuedFramebuffers(UINT64_MAX);
++  p13_loaded_.clear();
++  p13_wide_.clear();
+ 
+   last_update_render_pass_ = VK_NULL_HANDLE;
+   for (const auto& render_pass_pair : render_passes_) {
+@@ -1343,6 +1347,7 @@
+                                  normalized_color_mask, vertex_shader, pixel_shader)) {
+     return false;
+   }
++  p13_rendering_wide_ = false;
+ 
+   auto rb_surface_info = GetRegisterFile().Get<xenos::reg::RB_SURFACE_INFO>();
+ 
+@@ -1472,7 +1477,8 @@
+     VkRenderingAttachmentInfo* color_attachments, u32* color_attachment_count_out,
+     VkRenderingAttachmentInfo* depth_attachment,
+     VkRenderingAttachmentInfo* stencil_attachment) const {
+-  RenderTarget* const* rts = GetLastUpdateAccumulatedRenderTargets();
++  RenderTarget* const* rts =
++      p13_rendering_wide_ ? p13_rendering_ : GetLastUpdateAccumulatedRenderTargets();
+   RenderingAttachmentViews views;
+   if (rts[0]) {
+     views.depth_stencil = static_cast<const VulkanRenderTarget*>(rts[0])->GetViewDepthStencil();
+@@ -1783,7 +1789,8 @@
+         static_cast<u32>(1) << static_cast<u32>(key.msaa_samples));
+   }
+   image_create_info.tiling = VK_IMAGE_TILING_OPTIMAL;
+-  image_create_info.usage = VK_IMAGE_USAGE_SAMPLED_BIT;
++  image_create_info.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
++                            VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+   image_create_info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+   image_create_info.queueFamilyIndexCount = 0;
+   image_create_info.pQueueFamilyIndices = nullptr;
+@@ -2116,6 +2123,93 @@
+   PixelShaderInterlockFullEDRAMBarrierPlaced();
+ }
+ 
++void VulkanRenderTargetCache::P13Copy(VulkanRenderTarget& src, u32 src_x, VulkanRenderTarget& dst,
++                                      u32 dst_x, u32 rows) {
++  const bool is_depth = src.GetKey().is_depth;
++  VkImageSubresourceRange range = {};
++  range.aspectMask = is_depth ? VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT
++                              : VK_IMAGE_ASPECT_COLOR_BIT;
++  range.levelCount = 1;
++  range.layerCount = 1;
++  auto transition = [&](VulkanRenderTarget& rt, VkPipelineStageFlags stage, VkAccessFlags access,
++                        VkImageLayout layout) {
++    command_processor_.PushImageMemoryBarrier(
++        rt.GetImage(), range,
++        rt.GetCurrentStageMask() ? rt.GetCurrentStageMask() : VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
++        stage, rt.GetCurrentAccessMask(), access, rt.GetCurrentLayout(), layout);
++    rt.SetUsage(stage, access, layout);
++  };
++  transition(src, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_READ_BIT,
++             VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
++  transition(dst, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
++             VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
++  command_processor_.SubmitBarriers(true);
++  VkImageCopy region = {};
++  region.srcSubresource.aspectMask = range.aspectMask;
++  region.srcSubresource.layerCount = 1;
++  region.dstSubresource = region.srcSubresource;
++  region.srcOffset.x = static_cast<i32>(src_x);
++  region.dstOffset.x = static_cast<i32>(dst_x);
++  region.extent.width = std::min(src.GetKey().GetWidth(), dst.GetKey().GetWidth());
++  region.extent.height = rows;
++  region.extent.depth = 1;
++  command_processor_.GetDeferredCommandBuffer().CmdVkCopyImage(src.GetImage(), dst.GetImage(),
++                                                               region);
++  for (VulkanRenderTarget* rt : {&src, &dst}) {
++    VkPipelineStageFlags stage;
++    VkAccessFlags access;
++    VkImageLayout layout;
++    rt->GetDrawUsage(&stage, &access, &layout);
++    transition(*rt, stage, access, layout);
++  }
++}
++
++const VulkanRenderTargetCache::Framebuffer* VulkanRenderTargetCache::P13WideFramebuffer(u32 rows) {
++  RenderTarget* wide[1 + xenos::kMaxColorRenderTargets] = {};
++  u32 pitch_tiles = last_update_framebuffer_pitch_tiles_at_32bpp_ * 2;
++  for (u32 i = 0; i < 1 + xenos::kMaxColorRenderTargets; ++i) {
++    if (!(last_update_render_pass_key_.depth_and_color_used & (1u << i))) {
++      continue;
++    }
++    auto* narrow = static_cast<VulkanRenderTarget*>(
++        const_cast<RenderTarget*>(last_update_framebuffer_attachments_[i]));
++    RenderTargetKey key = narrow->GetKey();
++    key.pitch_tiles_at_32bpp = pitch_tiles;
++    std::unique_ptr<RenderTarget>& slot = p13_wide_[key.key];
++    if (!slot) {
++      slot = CreateRenderTarget(key);
++      if (!slot) {
++        return nullptr;
++      }
++    }
++    wide[i] = slot.get();
++    auto* twin = static_cast<VulkanRenderTarget*>(slot.get());
++    bool loaded = false;
++    for (const auto& pair : p13_loaded_) {
++      loaded |= pair.first == twin;
++    }
++    if (!loaded) {
++      // Both tiles start from what the guest-pitch target holds.
++      u32 width = narrow->GetKey().GetWidth();
++      P13Copy(*narrow, 0, *twin, 0, rows);
++      P13Copy(*narrow, 0, *twin, width, rows);
++      p13_loaded_.emplace_back(twin, narrow);
++    }
++  }
++  const Framebuffer* framebuffer =
++      GetHostRenderTargetsFramebuffer(last_update_render_pass_key_, pitch_tiles, wide);
++  // Dynamic rendering takes its attachments from these until the next Update.
++  std::copy_n(wide, std::size(wide), p13_rendering_);
++  p13_rendering_wide_ = true;
++  return framebuffer;
++}
++
++void VulkanRenderTargetCache::P13StoreHalf(u32 half, u32 rows) {
++  for (const auto& [twin, narrow] : p13_loaded_) {
++    P13Copy(*twin, half * narrow->GetKey().GetWidth(), *narrow, 0, rows);
++  }
++}
++
+ const VulkanRenderTargetCache::Framebuffer*
+ VulkanRenderTargetCache::GetHostRenderTargetsFramebuffer(
+     RenderPassKey render_pass_key, u32 pitch_tiles_at_32bpp,
+--- a/src/gpu/xenos/vulkan/render_target_cache.h
++++ b/src/gpu/xenos/vulkan/render_target_cache.h
+@@ -118,6 +118,14 @@
+   RenderPassKey GetLastUpdateRenderPassKey() const { return last_update_render_pass_key_; }
+   VkRenderPass GetLastUpdateRenderPass() const { return last_update_render_pass_; }
+   const Framebuffer* GetLastUpdateFramebuffer() const { return last_update_framebuffer_; }
++
++  // P13VK: a tiled pass drawn once into targets twice as wide.
++  /** After Update: the wide framebuffer matching the last update, its contents loaded. */
++  const Framebuffer* P13WideFramebuffer(u32 rows);
++  /** Copies one half of the wide targets back into the guest-pitch targets. */
++  void P13StoreHalf(u32 half, u32 rows);
++  /** The next P13WideFramebuffer loads the targets again. */
++  void P13EndPass() { p13_loaded_.clear(); }
+   void GetLastUpdateRenderingAttachments(VkRenderingAttachmentInfo* color_attachments,
+                                          u32* color_attachment_count_out,
+                                          VkRenderingAttachmentInfo* depth_attachment,
+@@ -288,6 +296,14 @@
+   const RenderTarget* last_update_framebuffer_attachments_[1 + xenos::kMaxColorRenderTargets] = {};
+   const Framebuffer* last_update_framebuffer_ = VK_NULL_HANDLE;
+ 
++  class VulkanRenderTarget;
++  /** Wide twin and guest-pitch target of each attachment of the current wide pass. */
++  std::vector<std::pair<VulkanRenderTarget*, VulkanRenderTarget*>> p13_loaded_;
++  std::unordered_map<u32, std::unique_ptr<RenderTarget>> p13_wide_;
++  RenderTarget* p13_rendering_[1 + xenos::kMaxColorRenderTargets] = {};
++  bool p13_rendering_wide_ = false;
++  void P13Copy(VulkanRenderTarget& src, u32 src_x, VulkanRenderTarget& dst, u32 dst_x, u32 rows);
++
+   /** Must outlive the framebuffers referencing it. */
+   class VulkanRenderTarget final : public RenderTarget {
+    public:
