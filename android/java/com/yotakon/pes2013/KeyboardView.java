@@ -195,6 +195,22 @@ public class KeyboardView extends View {
     return true;
   }
 
+  /** The gamepad button that does what a key does, or null. */
+  private static String buttonOf(String label) {
+    switch (label) {
+      case SHIFT:
+        return "X";
+      case SPACE:
+        return "Y";
+      case DELETE:
+        return "B";
+      case ACCEPT:
+        return XboxButton.START;
+      default:
+        return null;
+    }
+  }
+
   private void text(Canvas canvas, String value, float x, float y, float size, int color,
       Paint.Align align) {
     paint.setStyle(Paint.Style.FILL);
@@ -225,11 +241,16 @@ public class KeyboardView extends View {
     for (int i = 0; i < keys.size(); i++) {
       Key key = keys.get(i);
       box(canvas, key.box, i == focus ? 0xFF1E90FF : 0xFF16263F);
-      text(canvas, shown(key), key.box.centerX(), key.box.centerY() + 13,
-          key.label.length() == 1 ? 38 : 30, 0xFFFFFFFF, Paint.Align.CENTER);
+      String button = buttonOf(key.label);
+      text(canvas, shown(key), key.box.centerX() + (button == null ? 0 : 22),
+          key.box.centerY() + 13, key.label.length() == 1 ? 38 : 30, 0xFFFFFFFF,
+          Paint.Align.CENTER);
+      if (button != null) {
+        XboxButton.draw(canvas, paint, button, key.box.left + 30, key.box.centerY(), 18);
+      }
     }
-    text(canvas, "A Escribir   B Borrar   X Mayús   Y Espacio   START Aceptar", 640, 702, 24,
-        0xFF9AA8C0, Paint.Align.CENTER);
+    XboxButton.draw(canvas, paint, "A", 574, 694, 17);
+    text(canvas, "Escribir", 602, 703, 26, 0xFFFFFFFF, Paint.Align.LEFT);
     canvas.restore();
   }
 }

@@ -550,7 +550,10 @@ public class LauncherActivity extends Activity {
       paint.setColor(0xFFFFD84D);
       canvas.drawText(status, 40, 888, paint);
       paint.setColor(0xFFFFFFFF);
-      canvas.drawText("A  Confirmar      B  Atrás", 40, 924, paint);
+      canvas.drawText("Confirmar", 80, 924, paint);
+      canvas.drawText("Atrás", 278, 924, paint);
+      XboxButton.draw(canvas, paint, "A", 56, 915, 17);
+      XboxButton.draw(canvas, paint, "B", 254, 915, 17);
       canvas.restore();
     }
 
