@@ -70,6 +70,7 @@ jobs:
               -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
             cmake --build out/build/android-arm64 --config Release --target install
           } >> "$RUNNER_TEMP/build.log" 2>&1
+          ccache -s -v
       - name: Debug key (kept so updates install over the previous APK)
         run: |
           mkdir -p ~/.android
