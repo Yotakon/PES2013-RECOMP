@@ -9,6 +9,7 @@ import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.LinearGradient;
 import android.graphics.Paint;
+import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.Shader;
 import android.graphics.Typeface;
@@ -458,21 +459,24 @@ public class LauncherActivity extends Activity {
   }
 
   /**
-   * The menu, on a 1672x941 canvas scaled to the screen: the stadium picture, the game's logo and
-   * the six tiles on the left, so the player stays in view.
+   * The menu, laid out on the 1672x941 canvas and with the tile size of the PES 2011 Recomp
+   * launcher. The menu stays on the left and the stadium picture fills any screen shape, with the
+   * player on the right.
    */
   private final class MenuView extends View {
     private static final float WIDTH = 1672;
     private static final float HEIGHT = 941;
-    private static final float TILE_WIDTH = 372;
-    private static final float TILE_HEIGHT = 212;
+    private static final float TILE_WIDTH = 386;
+    private static final float TILE_HEIGHT = 136;
+    private static final float ICON = 80;
+    // The part of the picture left of the player and the ball, as a share of its width.
+    private static final float CROWD = 0.47f;
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
     private final Bitmap photo;
     private final Bitmap logo;
     private final Bitmap[] tiles = new Bitmap[6];
     private final List<RectF> boxes = new ArrayList<>();
     private float scale = 1;
-    private float left;
     private float top;
     private int stickX;
     private int stickY;
@@ -505,42 +509,38 @@ public class LauncherActivity extends Activity {
     protected void onDraw(Canvas canvas) {
       canvas.drawColor(0xFF02060F);
       scale = Math.min(getWidth() / WIDTH, getHeight() / HEIGHT);
-      left = (getWidth() - WIDTH * scale) / 2;
-      top = (getHeight() - HEIGHT * scale) / 2;
+      float wide = getWidth() / scale;
+      float tall = getHeight() / scale;
+      top = (tall - HEIGHT) / 2 * scale;
       canvas.save();
-      canvas.translate(left, top);
       canvas.scale(scale, scale);
-      draw(canvas, photo, new RectF(0, 0, WIDTH, HEIGHT));
-      // Darkens the left side behind the logo and the menu.
-      paint.setShader(new LinearGradient(560, 0, 980, 0, 0xB0020817, 0x00020817,
-          Shader.TileMode.CLAMP));
-      canvas.drawRect(0, 0, 980, HEIGHT, paint);
-      paint.setShader(null);
-      draw(canvas, logo, new RectF(40, 18, 40 + 460, 18 + 150));
+      drawBackground(canvas, wide, tall);
+      canvas.translate(0, (tall - HEIGHT) / 2);
+      draw(canvas, logo, new RectF(169, 36, 689, 206));
 
       List<Row> rows = rows();
       boxes.clear();
       if (screen == Screen.MENU) {
         for (int i = 0; i < rows.size(); i++) {
-          float x = 40 + (i % 2) * (TILE_WIDTH + 16);
-          float y = 186 + (i / 2) * (TILE_HEIGHT + 14);
+          float x = 36 + (i % 2) * (TILE_WIDTH + 14);
+          float y = 252 + (i / 2) * (TILE_HEIGHT + 14);
           RectF box = new RectF(x, y, x + TILE_WIDTH, y + TILE_HEIGHT);
           boxes.add(box);
-          draw(canvas, tiles[i], box);
+          drawTile(canvas, tiles[i], rows.get(i).label, box);
         }
         glow(canvas, boxes.get(focus));
       } else {
-        float y = 186;
+        float y = 236;
         for (int i = 0; i < rows.size(); i++) {
           Row row = rows.get(i);
           if (row.action == null) {
             y = drawWrapped(canvas, row.label, y);
             boxes.add(new RectF());
           } else {
-            RectF box = new RectF(40, y, 800, y + 80);
+            RectF box = new RectF(36, y, 822, y + 74);
             boxes.add(box);
             drawRow(canvas, row, box, i == focus);
-            y += 94;
+            y += 84;
           }
         }
       }
@@ -548,13 +548,67 @@ public class LauncherActivity extends Activity {
       paint.setTypeface(Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD_ITALIC));
       paint.setTextSize(26);
       paint.setColor(0xFFFFD84D);
-      canvas.drawText(status, 40, 888, paint);
-      paint.setColor(0xFFFFFFFF);
-      canvas.drawText("Confirmar", 80, 924, paint);
-      canvas.drawText("Atrás", 278, 924, paint);
-      XboxButton.draw(canvas, paint, "A", 56, 915, 17);
-      XboxButton.draw(canvas, paint, "B", 254, 915, 17);
+      canvas.drawText(status, 40, 872, paint);
+      paint.setTypeface(Typeface.SANS_SERIF);
+      paint.setTextSize(22);
+      paint.setColor(0xFFC4CAD6);
+      canvas.drawText("Confirmar", 92, 917, paint);
+      canvas.drawText("Atrás", 256, 917, paint);
+      XboxButton.draw(canvas, paint, "A", 70, 909, 14);
+      XboxButton.draw(canvas, paint, "B", 234, 909, 14);
       canvas.restore();
+    }
+
+    // Fills the screen: the picture at full height against the right edge and, on screens wider
+    // than it, its crowd side mirrored back and forth to the left edge.
+    private void drawBackground(Canvas canvas, float wide, float tall) {
+      if (photo == null) {
+        return;
+      }
+      float width = tall * photo.getWidth() / photo.getHeight();
+      float x = wide - width;
+      draw(canvas, photo, new RectF(x, 0, wide, tall));
+      Rect crowd = new Rect(0, 0, (int) (photo.getWidth() * CROWD), photo.getHeight());
+      float strip = width * crowd.right / photo.getWidth();
+      for (boolean mirrored = true; x > 0; mirrored = !mirrored) {
+        x -= strip;
+        canvas.save();
+        if (mirrored) {
+          canvas.translate(2 * x + strip, 0);
+          canvas.scale(-1, 1);
+        }
+        canvas.drawBitmap(photo, crowd, new RectF(x, 0, x + strip + 1, tall), paint);
+        canvas.restore();
+      }
+      // Darkens the left side behind the logo and the menu.
+      paint.setShader(new LinearGradient(822, 0, 1100, 0, 0xB0020817, 0x00020817,
+          Shader.TileMode.CLAMP));
+      canvas.drawRect(0, 0, 1100, tall, paint);
+      paint.setShader(null);
+    }
+
+    // A dark card with the tile's picture as its icon and the name beside it.
+    private void drawTile(Canvas canvas, Bitmap art, String label, RectF box) {
+      paint.setColor(0xE6101A30);
+      canvas.drawRoundRect(box, 14, 14, paint);
+      paint.setStyle(Paint.Style.STROKE);
+      paint.setStrokeWidth(2);
+      paint.setColor(0xFF6E7F9C);
+      canvas.drawRoundRect(box, 14, 14, paint);
+      paint.setStyle(Paint.Style.FILL);
+      if (art != null) {
+        // The middle square above the name painted on the picture.
+        int side = art.getHeight() * 3 / 4 - 12;
+        int x = (art.getWidth() - side) / 2;
+        float y = box.centerY() - ICON / 2;
+        paint.setAlpha(255);
+        canvas.drawBitmap(art, new Rect(x, 8, x + side, 8 + side),
+            new RectF(box.left + 20, y, box.left + 20 + ICON, y + ICON), paint);
+      }
+      paint.setTypeface(Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD));
+      paint.setTextSize(30);
+      paint.setColor(0xFFFFFFFF);
+      canvas.drawText(label, box.left + 116, box.centerY() + 11, paint);
     }
 
     // The blue frame of the selected tile.
@@ -564,7 +618,7 @@ public class LauncherActivity extends Activity {
       for (int[] layer : layers) {
         paint.setStrokeWidth(layer[0]);
         paint.setColor(layer[1]);
-        canvas.drawRoundRect(box, 9, 9, paint);
+        canvas.drawRoundRect(box, 14, 14, paint);
       }
       paint.setStyle(Paint.Style.FILL);
     }
@@ -615,7 +669,7 @@ public class LauncherActivity extends Activity {
     @Override
     public boolean onTouchEvent(MotionEvent event) {
       if (event.getAction() == MotionEvent.ACTION_UP) {
-        float x = (event.getX() - left) / scale;
+        float x = event.getX() / scale;
         float y = (event.getY() - top) / scale;
         List<Row> rows = rows();
         for (int i = 0; i < boxes.size(); i++) {
