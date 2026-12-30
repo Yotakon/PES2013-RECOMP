@@ -1,0 +1,74 @@
+diff --git a/include/rex/hid/input_system.h b/include/rex/hid/input_system.h
+index 6a34d27..f3e2485 100644
+--- a/include/rex/hid/input_system.h
++++ b/include/rex/hid/input_system.h
+@@ -36,6 +36,9 @@ class REX_HID_API InputSettings final : public SettingOwner {
+               kInitOnly);
+   REX_SETTING(bool, shared_pads, false, "Every pad feeds user 0", kInitOnly);
+   REX_SETTING(bool, vibration, true, "Allow vibration");
++  REX_SETTING(std::string, pad_map, "",
++              "Pad remap: 16 letters a-p, the input each of A B X Y LB RB LT RT Back Start L3 R3 "
++              "Up Down Left Right gives the title");
+   REX_SETTING(bool, guide_button, false, "Pass the guide button to the title");
+   REX_SETTING(bool, background_input, false,
+               "Pads deliver input while the window does not have focus");
+diff --git a/src/hid/input_system.cpp b/src/hid/input_system.cpp
+index 5be3d6a..79b9f71 100644
+--- a/src/hid/input_system.cpp
++++ b/src/hid/input_system.cpp
+@@ -270,12 +270,54 @@ Result<rex::hid::PadState> InputSystem::State::ReadRawLocked(u32 user) {
+   return merged;
+ }
+ 
++namespace {
++
++// Gives the title the input chosen for each physical one, in the order of the pad_map setting.
++rex::hid::PadState RemapPad(const rex::hid::PadState& pad, const std::string& map) {
++  static constexpr u16 kBits[16] = {0x1000, 0x2000, 0x4000, 0x8000, 0x0100, 0x0200, 0, 0,
++                                    0x0020, 0x0010, 0x0040, 0x0080, 0x0001, 0x0002, 0x0004, 0x0008};
++  constexpr int kLeftTrigger = 6;
++  constexpr int kRightTrigger = 7;
++  constexpr u8 kTriggerPressed = 30;  // XINPUT_GAMEPAD_TRIGGER_THRESHOLD
++  if (map.size() != 16) {
++    return pad;
++  }
++  rex::hid::PadState out = pad;
++  out.buttons = static_cast<u16>(pad.buttons & rex::hid::kPadGuide);
++  out.left_trigger = 0;
++  out.right_trigger = 0;
++  for (int from = 0; from < 16; ++from) {
++    const int to = map[from] - 'a';
++    if (to < 0 || to >= 16) {
++      return pad;
++    }
++    u8 pressure = 0;
++    if (from == kLeftTrigger) {
++      pressure = pad.left_trigger;
++    } else if (from == kRightTrigger) {
++      pressure = pad.right_trigger;
++    } else if (pad.buttons & kBits[from]) {
++      pressure = 255;
++    }
++    if (to == kLeftTrigger) {
++      out.left_trigger = std::max(out.left_trigger, pressure);
++    } else if (to == kRightTrigger) {
++      out.right_trigger = std::max(out.right_trigger, pressure);
++    } else if (pressure > ((from == kLeftTrigger || from == kRightTrigger) ? kTriggerPressed : 0)) {
++      out.buttons = static_cast<u16>(out.buttons | kBits[to]);
++    }
++  }
++  return out;
++}
++
++}  // namespace
++
+ Result<InputSystem::PadReading> InputSystem::State::ReadUserLocked(u32 user) {
+   auto raw = ReadRawLocked(user);
+   if (!raw) {
+     return std::unexpected(raw.error());
+   }
+-  rex::hid::PadState state = *raw;
++  rex::hid::PadState state = RemapPad(*raw, owner.GetSettings().pad_map.Get());
+   if (ui_blocks.load() > 0) {
+     state = {};
+   } else if (consumed[user] != 0) {

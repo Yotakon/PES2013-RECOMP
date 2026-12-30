@@ -1,5 +1,9 @@
 # Versiones
 
+## 1.7
+
+- Nueva pantalla "Controles" en Configuraciones para reasignar los botones del mando.
+
 ## 1.6
 
 - Nueva opción "Borrados aplazados" en Configuraciones (apagada por defecto): la GPU hace menos pasadas de dibujo.

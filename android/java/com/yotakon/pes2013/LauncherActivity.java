@@ -45,7 +45,19 @@ public class LauncherActivity extends Activity {
   private static final String SPANISH = "spanish";
   private static final String STORAGE = "/storage/emulated/0";
 
-  private enum Screen { MENU, SETTINGS, EDIT, EXTRAS, CREDITS, DATA }
+  private enum Screen { MENU, SETTINGS, EDIT, EXTRAS, CREDITS, DATA, CONTROLS }
+
+  // The order of the runtime's hid.pad_map setting.
+  private static final String[] PAD = {"A", "B", "X", "Y", "LB", "RB", "LT", "RT", "Back",
+      "Start", "L3", "R3", "Arriba", "Abajo", "Izquierda", "Derecha"};
+  private static final int[] PAD_KEYS = {KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_BUTTON_B,
+      KeyEvent.KEYCODE_BUTTON_X, KeyEvent.KEYCODE_BUTTON_Y, KeyEvent.KEYCODE_BUTTON_L1,
+      KeyEvent.KEYCODE_BUTTON_R1, KeyEvent.KEYCODE_BUTTON_L2, KeyEvent.KEYCODE_BUTTON_R2,
+      KeyEvent.KEYCODE_BUTTON_SELECT, KeyEvent.KEYCODE_BUTTON_START,
+      KeyEvent.KEYCODE_BUTTON_THUMBL, KeyEvent.KEYCODE_BUTTON_THUMBR, KeyEvent.KEYCODE_DPAD_UP,
+      KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT};
+  private static final String PAD_MAP = "pad_map";
+  private static final String PAD_DEFAULT = "abcdefghijklmnop";
 
   /** A menu tile or a settings line. Rows without an action are text only. */
   private static final class Row {
@@ -70,6 +82,8 @@ public class LauncherActivity extends Activity {
   private File browsed = new File(STORAGE);
   private int firstEntry;
   private MenuView view;
+  // The game button waiting for a physical one, or -1.
+  private int capturing = -1;
 
   @Override
   protected void onCreate(Bundle state) {
@@ -174,13 +188,47 @@ public class LauncherActivity extends Activity {
   }
 
   private void goBack() {
-    if (screen != Screen.MENU) {
+    if (screen == Screen.CONTROLS) {
+      screen = Screen.SETTINGS;
+      focus = 0;
+      status = "";
+    } else if (screen != Screen.MENU) {
       screen = Screen.MENU;
       focus = menuFocus;
       status = "";
     } else {
       finishAndRemoveTask();
     }
+  }
+
+  private String padMap() {
+    String map = prefs.getString(PAD_MAP, PAD_DEFAULT);
+    return map.length() == PAD.length ? map : PAD_DEFAULT;
+  }
+
+  // One line per game button, with the physical button that gives it.
+  private Row binding(int game) {
+    int physical = padMap().indexOf('a' + game);
+    return new Row(PAD[game], capturing == game ? "..." : PAD[physical], () -> {
+      capturing = game;
+      status = "Pulsa el botón del mando para " + PAD[game];
+    });
+  }
+
+  // Swaps, so that every game button keeps exactly one physical button.
+  private void assign(int physical) {
+    char[] map = padMap().toCharArray();
+    int previous = padMap().indexOf('a' + capturing);
+    map[previous] = map[physical];
+    map[physical] = (char) ('a' + capturing);
+    prefs.edit().putString(PAD_MAP, new String(map)).apply();
+    endCapture();
+  }
+
+  private void endCapture() {
+    capturing = -1;
+    status = "";
+    view.invalidate();
   }
 
   private boolean hasAccess() {
@@ -370,6 +418,7 @@ public class LauncherActivity extends Activity {
     args.add("--gpu.xenos.present_letterbox=" + flag(ASPECT, true));
     args.add("--gpu.xenos.readback_resolve=" + (flag(LAZY, false) ? "lazy" : "fast"));
     args.add("--gpu.xenos.deferred_resolve_clears=" + flag(DEFERRED_CLEARS, false));
+    args.add("--hid.pad_map=" + padMap());
     args.add("--apu.mute=" + !flag(SOUND, true));
     args.add("--hid.vibration=" + flag(VIBRATION, true));
     if (flag(PERF, true)) {
@@ -488,6 +537,17 @@ public class LauncherActivity extends Activity {
         rows.add(toggle("Sonido", SOUND, true, "Sí", "No"));
         rows.add(toggle("Vibración", VIBRATION, true, "Sí", "No"));
         rows.add(toggle("Registrar rendimiento", PERF, true, "Sí", "No"));
+        rows.add(new Row("Controles", null, () -> {
+          screen = Screen.CONTROLS;
+          focus = 0;
+          status = "";
+        }));
+        break;
+      case CONTROLS:
+        for (int i = 0; i < PAD.length; i++) {
+          rows.add(binding(i));
+        }
+        rows.add(new Row("Restablecer", null, () -> prefs.edit().remove(PAD_MAP).apply()));
         break;
       case DATA:
         dataRows(rows);
@@ -551,7 +611,7 @@ public class LauncherActivity extends Activity {
   }
 
   private boolean key(int code) {
-    int columns = screen == Screen.MENU ? 2 : 1;
+    int columns = screen == Screen.MENU || screen == Screen.CONTROLS ? 2 : 1;
     switch (code) {
       case KeyEvent.KEYCODE_DPAD_UP:
         move(-columns);
@@ -586,6 +646,20 @@ public class LauncherActivity extends Activity {
 
   @Override
   public boolean dispatchKeyEvent(KeyEvent event) {
+    if (capturing >= 0) {
+      if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+        for (int i = 0; i < PAD_KEYS.length; i++) {
+          if (PAD_KEYS[i] == event.getKeyCode()) {
+            assign(i);
+            return true;
+          }
+        }
+        if (event.getKeyCode() == KeyEvent.KEYCODE_BACK) {
+          endCapture();
+        }
+      }
+      return true;
+    }
     if (event.getAction() == KeyEvent.ACTION_DOWN && key(event.getKeyCode())) {
       return true;
     }
@@ -658,6 +732,14 @@ public class LauncherActivity extends Activity {
           drawTile(canvas, i, rows.get(i).label, box);
         }
         glow(canvas, boxes.get(focus), 30);
+      } else if (screen == Screen.CONTROLS) {
+        for (int i = 0; i < rows.size(); i++) {
+          float x = 36 + (i % 2) * 400;
+          float y = 230 + (i / 2) * 68;
+          RectF box = new RectF(x, y, x + 386, y + 58);
+          boxes.add(box);
+          drawRow(canvas, rows.get(i), box, i == focus);
+        }
       } else {
         float y = 236;
         for (int i = 0; i < rows.size(); i++) {
@@ -763,6 +845,10 @@ public class LauncherActivity extends Activity {
       paint.setColor(0xFFFFFFFF);
       paint.setTextSize(36);
       float baseline = box.centerY() + 13;
+      if (screen == Screen.CONTROLS) {
+        paint.setTextSize(26);
+        baseline = box.centerY() + 9;
+      }
       canvas.drawText(row.label.toUpperCase(), box.left + 30, baseline, paint);
       if (row.value != null) {
         paint.setColor(focused ? 0xFFFFFFFF : 0xFF6FB6FF);
@@ -795,6 +881,10 @@ public class LauncherActivity extends Activity {
       if (event.getAction() == MotionEvent.ACTION_UP) {
         float x = event.getX() / scale;
         float y = (event.getY() - top) / scale;
+        if (capturing >= 0) {
+          endCapture();
+          return true;
+        }
         List<Row> rows = rows();
         for (int i = 0; i < boxes.size(); i++) {
           if (boxes.get(i).contains(x, y)) {
@@ -813,6 +903,25 @@ public class LauncherActivity extends Activity {
       float y = event.getAxisValue(MotionEvent.AXIS_HAT_Y) + event.getAxisValue(MotionEvent.AXIS_Y);
       int newX = x > 0.5f ? 1 : x < -0.5f ? -1 : 0;
       int newY = y > 0.5f ? 1 : y < -0.5f ? -1 : 0;
+      if (capturing >= 0) {
+        // Triggers and the d-pad arrive as axes on most pads.
+        float hatX = event.getAxisValue(MotionEvent.AXIS_HAT_X);
+        float hatY = event.getAxisValue(MotionEvent.AXIS_HAT_Y);
+        if (Math.max(event.getAxisValue(MotionEvent.AXIS_LTRIGGER),
+            event.getAxisValue(MotionEvent.AXIS_BRAKE)) > 0.5f) {
+          assign(6);
+        } else if (Math.max(event.getAxisValue(MotionEvent.AXIS_RTRIGGER),
+            event.getAxisValue(MotionEvent.AXIS_GAS)) > 0.5f) {
+          assign(7);
+        } else if (hatY != 0) {
+          assign(hatY < 0 ? 12 : 13);
+        } else if (hatX != 0) {
+          assign(hatX < 0 ? 14 : 15);
+        }
+        stickX = newX;
+        stickY = newY;
+        return true;
+      }
       if (newX != stickX && newX != 0) {
         key(newX > 0 ? KeyEvent.KEYCODE_DPAD_RIGHT : KeyEvent.KEYCODE_DPAD_LEFT);
       }
