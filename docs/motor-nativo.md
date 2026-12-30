@@ -48,3 +48,18 @@ La pasada principal se envía dos veces (mosaicos de 640x720 por el límite de l
 - Mientras una pasada mezcle dibujos propios y emulados habrá que copiar entre ambos; la mejora puede no notarse hasta que la pasada principal entera sea propia.
 - Este camino sigue leyendo los comandos de la GPU de la consola. Skate 3 engancha las funciones del juego y evita también ese coste.
 - En PC (llvmpipe) los jugadores se ven mal; su validación solo vale en el equipo.
+
+## Mosaicos (predicated tiling): dónde se decide
+
+Medido con un depurador sobre la compilación de PC:
+
+| Función / dato | Qué es |
+|---|---|
+| sub_822A7980 | Envoltorio del juego para empezar los mosaicos: r3 = número, r4 = rectángulos. Con 1 o menos no hay mosaicos |
+| sub_822EE998 | BeginTiling de D3D (número 2 en el partido) |
+| sub_822EE828 | SetPredication (máscara de mosaico) |
+| sub_822ED748 | Resolve (rectángulo de origen en r5, textura en r6, punto de destino en r7) |
+| 0x833D80F0 | Tabla {0,0,640,720} {640,0,1280,720} |
+| 0x833D933C | Rectángulo completo {0,0,1280,720} |
+
+Para dibujar una sola vez hay que pasar a un mosaico y quitar el MSAA 2x: con él, color y profundidad a 1280x720 no caben en los 10 MB de EDRAM. Pendiente: localizar dónde se crean las superficies y probar el resultado.
