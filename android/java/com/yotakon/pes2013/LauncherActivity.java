@@ -302,7 +302,7 @@ public class LauncherActivity extends Activity {
     List<Row> rows = new ArrayList<>();
     switch (screen) {
       case MENU:
-        // In the order of the tiles painted on the background.
+        // In the order of the tile images, two per line.
         rows.add(new Row("Iniciar partido", null, this::startGame));
         rows.add(open("Configuraciones", Screen.SETTINGS));
         rows.add(open("Editar", Screen.EDIT));
@@ -377,7 +377,7 @@ public class LauncherActivity extends Activity {
   }
 
   private boolean key(int code) {
-    int columns = screen == Screen.MENU ? 3 : 1;
+    int columns = screen == Screen.MENU ? 2 : 1;
     switch (code) {
       case KeyEvent.KEYCODE_DPAD_UP:
         move(-columns);
@@ -419,18 +419,18 @@ public class LauncherActivity extends Activity {
   }
 
   /**
-   * The menu, on a 1672x941 canvas scaled to the screen. The background is the finished main menu;
-   * only the focus and the panels of the other screens are drawn over it.
+   * The menu, on a 1672x941 canvas scaled to the screen: the stadium picture, the game's logo and
+   * the six tiles on the left, so the player stays in view.
    */
   private final class MenuView extends View {
     private static final float WIDTH = 1672;
     private static final float HEIGHT = 941;
-    // The six tiles painted on the background.
-    private final float[][] tiles = {
-        {95, 240, 593, 516}, {608, 241, 1075, 515}, {1097, 241, 1577, 515},
-        {97, 533, 590, 783}, {608, 533, 1078, 783}, {1097, 533, 1577, 783}};
+    private static final float TILE_WIDTH = 372;
+    private static final float TILE_HEIGHT = 212;
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
     private final Bitmap photo;
+    private final Bitmap logo;
+    private final Bitmap[] tiles = new Bitmap[6];
     private final List<RectF> boxes = new ArrayList<>();
     private float scale = 1;
     private float left;
@@ -438,10 +438,25 @@ public class LauncherActivity extends Activity {
     private int stickX;
     private int stickY;
 
+    private Bitmap image(String name) {
+      int id = getResources().getIdentifier(name, "drawable", getPackageName());
+      return id == 0 ? null : BitmapFactory.decodeResource(getResources(), id);
+    }
+
+    private void draw(Canvas canvas, Bitmap bitmap, RectF box) {
+      if (bitmap != null) {
+        paint.setAlpha(255);
+        canvas.drawBitmap(bitmap, null, box, paint);
+      }
+    }
+
     MenuView(Context context) {
       super(context);
-      int id = getResources().getIdentifier("launcher_bg", "drawable", getPackageName());
-      photo = id == 0 ? null : BitmapFactory.decodeResource(getResources(), id);
+      photo = image("launcher_bg");
+      logo = image("launcher_logo");
+      for (int i = 0; i < tiles.length; i++) {
+        tiles[i] = image("launcher_tile" + i);
+      }
       setFocusable(true);
       setFocusableInTouchMode(true);
       requestFocus();
@@ -456,41 +471,47 @@ public class LauncherActivity extends Activity {
       canvas.save();
       canvas.translate(left, top);
       canvas.scale(scale, scale);
-      if (photo != null) {
-        paint.setAlpha(255);
-        canvas.drawBitmap(photo, null, new RectF(0, 0, WIDTH, HEIGHT), paint);
-      }
+      draw(canvas, photo, new RectF(0, 0, WIDTH, HEIGHT));
+      // Darkens the left side behind the logo and the menu.
+      paint.setShader(new LinearGradient(560, 0, 980, 0, 0xB0020817, 0x00020817,
+          Shader.TileMode.CLAMP));
+      canvas.drawRect(0, 0, 980, HEIGHT, paint);
+      paint.setShader(null);
+      draw(canvas, logo, new RectF(40, 18, 40 + 460, 18 + 150));
 
       List<Row> rows = rows();
       boxes.clear();
       if (screen == Screen.MENU) {
-        for (float[] tile : tiles) {
-          boxes.add(new RectF(tile[0], tile[1], tile[2], tile[3]));
+        for (int i = 0; i < rows.size(); i++) {
+          float x = 40 + (i % 2) * (TILE_WIDTH + 16);
+          float y = 186 + (i / 2) * (TILE_HEIGHT + 14);
+          RectF box = new RectF(x, y, x + TILE_WIDTH, y + TILE_HEIGHT);
+          boxes.add(box);
+          draw(canvas, tiles[i], box);
         }
         glow(canvas, boxes.get(focus));
       } else {
-        // Covers the tiles, between the logo and the footer.
-        paint.setColor(0xE6040B1E);
-        canvas.drawRect(0, 215, WIDTH, 855, paint);
-        float y = 232;
+        float y = 186;
         for (int i = 0; i < rows.size(); i++) {
           Row row = rows.get(i);
           if (row.action == null) {
             y = drawWrapped(canvas, row.label, y);
             boxes.add(new RectF());
           } else {
-            RectF box = new RectF(336, y, 1336, y + 82);
+            RectF box = new RectF(40, y, 800, y + 80);
             boxes.add(box);
             drawRow(canvas, row, box, i == focus);
-            y += 96;
+            y += 94;
           }
         }
       }
 
       paint.setTypeface(Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD_ITALIC));
-      paint.setTextSize(28);
+      paint.setTextSize(26);
       paint.setColor(0xFFFFD84D);
-      canvas.drawText(status, (WIDTH - paint.measureText(status)) / 2, 838, paint);
+      canvas.drawText(status, 40, 888, paint);
+      paint.setColor(0xFFFFFFFF);
+      canvas.drawText("A  Confirmar      B  Atrás", 40, 924, paint);
       canvas.restore();
     }
 
@@ -535,7 +556,7 @@ public class LauncherActivity extends Activity {
       paint.setColor(0xFFDCE7F5);
       int start = 0;
       while (start < value.length()) {
-        int end = start + paint.breakText(value, start, value.length(), true, 988, null);
+        int end = start + paint.breakText(value, start, value.length(), true, 748, null);
         if (end < value.length()) {
           int space = value.lastIndexOf(' ', end);
           if (space > start) {
@@ -543,7 +564,7 @@ public class LauncherActivity extends Activity {
           }
         }
         y += 40;
-        canvas.drawText(value, start, end, 342, y, paint);
+        canvas.drawText(value, start, end, 46, y, paint);
         start = end;
       }
       return y + 26;
