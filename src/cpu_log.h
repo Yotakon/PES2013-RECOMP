@@ -7,8 +7,8 @@
 #include <dlfcn.h>
 #include <signal.h>
 #include <sys/syscall.h>
+#include <ucontext.h>
 #include <unistd.h>
-#include <unwind.h>
 
 #include <atomic>
 #include <chrono>
@@ -30,17 +30,36 @@ inline std::atomic<bool> g_sampled{false};
 // The engine takes the low real-time signals to suspend and wake its threads.
 inline int SampleSignal() { return SIGRTMAX - 2; }
 
-inline void SampleHandler(int) {
-  g_frame_count = 0;
-  _Unwind_Backtrace(
-      [](_Unwind_Context* context, void*) {
-        if (g_frame_count == kMaxFrames) {
-          return _URC_END_OF_STACK;
-        }
-        g_frames[g_frame_count++] = _Unwind_GetIP(context);
-        return _URC_NO_REASON;
-      },
-      nullptr);
+// Takes the interrupted instruction from the signal context and follows the frame pointers from
+// there. The unwinder stops at code with no unwind tables, such as the vDSO.
+inline void SampleHandler(int, siginfo_t*, void* raw) {
+  const mcontext_t& context = static_cast<ucontext_t*>(raw)->uc_mcontext;
+#if defined(__aarch64__)
+  const uintptr_t pc = context.pc, fp = context.regs[29], sp = context.sp;
+  const uintptr_t link = context.regs[30];
+#else
+  const uintptr_t pc = context.gregs[REG_RIP], fp = context.gregs[REG_RBP],
+                  sp = context.gregs[REG_RSP];
+  const uintptr_t link = 0;
+#endif
+  int count = 0;
+  g_frames[count++] = pc;
+  if (link) {
+    g_frames[count++] = link;
+  }
+  // Each frame holds the previous frame pointer and the return address. Only addresses above the
+  // stack pointer, growing and within a stack's size are read.
+  uintptr_t frame = fp, floor = sp;
+  while (count < kMaxFrames && frame >= floor && frame - sp < (1u << 20) && !(frame & 7)) {
+    const uintptr_t* words = reinterpret_cast<const uintptr_t*>(frame);
+    if (!words[1]) {
+      break;
+    }
+    g_frames[count++] = words[1];
+    floor = frame + 16;
+    frame = words[0];
+  }
+  g_frame_count = count;
   g_sampled.store(true, std::memory_order_release);
 }
 
@@ -70,17 +89,34 @@ inline void WriteStack(FILE* out, int tid) {
 
 // Writes the CPU share of each thread above 2% of a core, and the stack of each one above 50%:
 // every 2 s during the first minute, to see the start, and every 10 s afterwards.
+inline long VoluntarySwitches(int tid) {
+  char path[64], line[128];
+  std::snprintf(path, sizeof(path), "/proc/self/task/%d/status", tid);
+  FILE* status = std::fopen(path, "r");
+  long switches = -1;
+  while (status && std::fgets(line, sizeof(line), status)) {
+    if (std::sscanf(line, "voluntary_ctxt_switches: %ld", &switches) == 1) {
+      break;
+    }
+  }
+  if (status) {
+    std::fclose(status);
+  }
+  return switches;
+}
+
 inline void Run(const char* path) {
   FILE* out = std::fopen(path, "w");
   if (!out) {
     return;
   }
   struct sigaction action {};
-  action.sa_handler = SampleHandler;
-  action.sa_flags = SA_RESTART;
+  action.sa_sigaction = SampleHandler;
+  action.sa_flags = SA_RESTART | SA_SIGINFO;
   sigaction(SampleSignal(), &action, nullptr);
   const double tick_hz = static_cast<double>(sysconf(_SC_CLK_TCK));
-  std::map<std::string, unsigned long> previous;
+  std::map<std::string, unsigned long> previous, previous_kernel;
+  std::map<std::string, long> previous_switches;
   int period = 0;
   for (int seconds = 0;; seconds += period) {
     DIR* tasks = opendir("/proc/self/task");
@@ -122,10 +158,18 @@ inline void Run(const char* path) {
                        id.c_str(), percent);
         }
         if (!total && percent > 50.0) {
-          WriteStack(out, std::atoi(id.c_str()));
+          const int tid = std::atoi(id.c_str());
+          const long switches = VoluntarySwitches(tid);
+          const long before = previous_switches.count(id) ? previous_switches[id] : -1;
+          std::fprintf(out, "    kernel %.0f%%, sleeps/s %ld\n",
+                       (system - previous_kernel[id]) * 100.0 / (tick_hz * period),
+                       before < 0 ? -1 : (switches - before) / period);
+          previous_switches[id] = switches;
+          WriteStack(out, tid);
         }
       }
       previous[id] = user + system;
+      previous_kernel[id] = system;
     }
     closedir(tasks);
     std::fflush(out);

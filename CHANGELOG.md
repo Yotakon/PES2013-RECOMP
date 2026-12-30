@@ -1,5 +1,9 @@
 # Versiones
 
+## 1.3
+
+- El registro de CPU muestra la función exacta, el tiempo en kernel y las pausas de cada hilo caliente.
+
 ## 1.2
 
 - Corregido un cierre al nombrar los hilos del juego.
