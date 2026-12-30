@@ -25,3 +25,4 @@ This project is a PES 2013 recompilation with a custom Vulkan rendering engine o
 - El paso único NO está en el APK: es un parche de PC en la rama `motor-nativo` (`tools/p13-single-pass.patch`, sobre `tools/pc-frame-replay.patch`; plan en `docs/motor-nativo.md`).
 - Ese parche incumple hoy la regla 1: añade copias MSAA antes y después del paso.
 - Medido en PC (llvmpipe, cuadro 3D de la presentación): ~800 ms por cuadro sin el parche y ~970 ms con él; CPU del hilo gráfico ~20,6 ms frente a ~21 ms (sin mejora). Sin medir en el Adreno 650.
+- La 1.8 mide el tiempo de GPU por pasada (`patches/zzz-pass-timing.patch`, `logs/passes.csv`, opción «Prueba de píxeles»). Probado en PC; faltan los datos del Retroid. No elegir qué optimizar antes de tenerlos.
