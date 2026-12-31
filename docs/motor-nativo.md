@@ -231,3 +231,13 @@ partir del microcódigo y los datos capturados no van en este repo.
 - MSAA 4x (llvmpipe no ofrece 2x), niveles de mip 0–5.
 - Los datos se capturaron desde el emulador; falta leerlos en vivo desde las
   funciones Direct3D.
+
+## Césped: comparación antes del postproceso (PC, llvmpipe)
+
+Referencia: primera copia (resolve) de color del cuadro en el emulador, antes del postproceso.
+
+- Con anisotropía 4x en el dibujo propio: diferencia media ~4,3 niveles (zona central 210x140).
+- Sin anisotropía: zona central 210x300, 62,9 % de píxeles idénticos, 94,6 % a 1 nivel o menos, media 1,08.
+- Franja izquierda 40x140: media 3,5 niveles; causa sin ver.
+- El juego pide anisotropía 4:1 y el ajuste del emulador también es 4x, pero su salida en este PC coincide con «sin anisotropía»; causa sin comprobar. En el Adreno el motor propio debe usar 4:1.
+- La mayor parte de la diferencia vista antes (imagen final) es el postproceso.
