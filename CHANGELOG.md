@@ -1,5 +1,9 @@
 # Versiones
 
+## 1.10
+
+- Se retira el cambio de la 1.9 en la copia de profundidad: no demostró más FPS en el dispositivo.
+
 ## 1.9
 
 - Menos trabajo de GPU al copiar la profundidad: el stencil solo se redibuja donde puede no ser cero.
