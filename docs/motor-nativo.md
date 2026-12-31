@@ -204,3 +204,15 @@ alineación): son necesarias. Faltan por probar partido jugado, repeticiones y
 menús. Tiempo en llvmpipe: no predice el del Adreno, donde el 88 % del relleno
 copiado en el cuadro capturado eran bits de stencil (profundidad), así que se
 espera una ganancia pequeña allí. Sin medir en el dispositivo.
+
+## Césped: lo que el motor propio tiene que darle a la GPU
+
+Objetivo (decisión del usuario): juego → funciones Direct3D → motor propio →
+Vulkan, sin intérprete de comandos ni EDRAM emulada. Solo se traducen shaders y
+texturas, porque la Adreno no entiende los formatos de Xbox 360.
+
+- Un stream de vértices (vf0), 40 bytes por vértice: posición (3 float) en el
+  desplazamiento 0, dos coordenadas de textura (2 float) en 24 y en 32.
+- Constantes de vértices: c16–c22 (matrices) y c176–c180.
+- Dos texturas 2D (tf0 y tf1).
+- Constantes de píxeles: c6, c7 y c255 (literal del shader).
