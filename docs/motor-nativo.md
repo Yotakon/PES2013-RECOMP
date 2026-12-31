@@ -165,3 +165,27 @@ Los dibujos de rectángulos y de un punto que no pasan por las tres funciones
 interceptadas (limpiezas, resoluciones y similares) faltan por cubrir.
 La prueba comprueba que cada valor aparece entre los leídos por el motor, no el
 orden dibujo por dibujo.
+
+## Shaders desde el motor y verificación en el campo (PC)
+
+La verificación anterior (99 %) no sirve como prueba «en partido»: la segunda
+captura con el mismo guion cayó en la pantalla de carga. Repetida con el césped
+y las gradas en pantalla (imagen comprobada):
+
+- Shader de píxeles en dispositivo+13068: `rec = obj + *(obj+64)`,
+  dirección `*(obj+24) + *(rec+40)`, tamaño en bytes `*(rec+44)`.
+- Shader de vértices en dispositivo+13072: para la variante i (0 o 1),
+  `rec = obj + *(obj+896+8*i)`, dirección `*(rec+872) + *(obj+32)`,
+  tamaño `*(rec+876)`.
+- XXH3-64 de esos bytes = hash del emulador. PS reconocidos 100 % de los
+  dibujos, VS 95,9 %. Césped: 210 dibujos en el motor, 420 en el emulador
+  (una vez por mosaico).
+- Constantes c252–c255 (VS y PS) no están en la copia del dispositivo: se
+  cargan con el shader (causa probable: literales del shader, sin confirmar).
+- Sin contarlas, 3309 de 6360 dibujos del emulador (68,3 % del total) tienen un
+  dibujo del motor con los mismos 2393 registros. Césped: 336 de 420. En los
+  84 restantes difieren constantes del vertex shader (probable desfase de
+  fotograma entre las dos capturas, sin confirmar).
+- 1516 dibujos del emulador no tienen pareja: rectángulos, puntos y algunas
+  tiras de triángulos (primitiva 6) que no pasan por las funciones
+  interceptadas o quedan fuera de la ventana capturada.
