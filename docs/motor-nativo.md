@@ -241,3 +241,14 @@ Referencia: primera copia (resolve) de color del cuadro en el emulador, antes de
 - Franja izquierda 40x140: media 3,5 niveles; causa sin ver.
 - El juego pide anisotropía 4:1 y el ajuste del emulador también es 4x, pero su salida en este PC coincide con «sin anisotropía»; causa sin comprobar. En el Adreno el motor propio debe usar 4:1.
 - La mayor parte de la diferencia vista antes (imagen final) es el postproceso.
+
+## Césped: datos en vivo desde la función de dibujo (PC)
+
+Enganche temporal en sub_822F0BC8 (r4 primitiva, r6 primer índice, r7 número de índices), comparado en la misma sesión con lo que recibe el emulador.
+
+- 180 de 180 dibujos del juego idénticos en índices, vértices, constantes (c16–c22, c176–c180; PS c6–c7) y fetch de texturas.
+- El emulador registra el doble (359): dibuja cada uno dos veces por el tiling.
+- En la muestra, índices, vértices y constantes no cambiaron (3 estados de textura): falta probar con cámara en movimiento.
+- Búfer de índices: `*(dev+12812)`; dirección en `+24`.
+- Direcciones guest: usar `REX_PHYS_HOST_OFFSET`; en Linux no se suma 0x1000 en 0xE0000000.
+- Cada estadio tiene su malla de césped (3630 índices en una, 3585 en otra).
