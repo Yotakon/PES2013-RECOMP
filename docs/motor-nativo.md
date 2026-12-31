@@ -216,3 +216,18 @@ texturas, porque la Adreno no entiende los formatos de Xbox 360.
 - Constantes de vértices: c16–c22 (matrices) y c176–c180.
 - Dos texturas 2D (tf0 y tf1).
 - Constantes de píxeles: c6, c7 y c255 (literal del shader).
+
+## Primer dibujo del motor propio: el césped (PC, fuera del juego)
+
+`tools/p13vk/grass_offline.cpp` dibuja el césped de un cuadro capturado solo
+con Vulkan (llvmpipe): 660 vértices, 3630 índices, dos texturas DXT1 lineales
+usadas como BC1, matrices y constantes del juego. Los shaders GLSL escritos a
+partir del microcódigo y los datos capturados no van en este repo.
+
+- La geometría y las líneas coinciden a la vista con el cuadro del emulador.
+- El color NO coincide (el nuestro es más oscuro y nítido). Falta aislar la
+  salida del emulador para ese dibujo y comparar; causa sin confirmar
+  (postproceso o rampa de gamma).
+- MSAA 4x (llvmpipe no ofrece 2x), niveles de mip 0–5.
+- Los datos se capturaron desde el emulador; falta leerlos en vivo desde las
+  funciones Direct3D.
