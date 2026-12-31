@@ -189,3 +189,18 @@ y las gradas en pantalla (imagen comprobada):
 - 1516 dibujos del emulador no tienen pareja: rectángulos, puntos y algunas
   tiras de triángulos (primitiva 6) que no pasan por las funciones
   interceptadas o quedan fuera de la ventana capturada.
+
+## Qué copias EDRAM sobran (medido en PC, repetición de cuadro)
+
+Interruptor temporal en `PerformTransfersAndResolveClears`:
+
+| Cuadro | Sin cambios | Sin copias de color | Imagen |
+|---|---|---|---|
+| alineación 3D | 686 ms | 604 ms | 0 píxeles distintos |
+| título | 119 ms | 101 ms | 0 píxeles distintos |
+
+Sin copias de profundidad la imagen se rompe (244 151 píxeles distintos en la
+alineación): son necesarias. Faltan por probar partido jugado, repeticiones y
+menús. Tiempo en llvmpipe: no predice el del Adreno, donde el 88 % del relleno
+copiado en el cuadro capturado eran bits de stencil (profundidad), así que se
+espera una ganancia pequeña allí. Sin medir en el dispositivo.
