@@ -131,3 +131,37 @@ consola. No se publican APK intermedios: solo cuando haya una mejora real que pr
 El rango 0x822D0000-0x82310000 tiene además funciones internas que escriben comandos (borrados,
 carga de shaders, fences). Falta identificar las que fijan estado: texturas, shaders, flujos de
 vértices, índices, constantes y estados de dibujo.
+
+## Estado de la GPU: se lee del dispositivo Direct3D (verificado en PC)
+
+No hace falta interceptar cada función de estado: el juego guarda una copia de
+los registros en su estructura de dispositivo (r3 de las funciones de dibujo).
+Desplazamientos (bytes) → registro Xenos, sacados del código que los emite
+(sub_822F07B0 y sub_822F44B8, 822F4120, 822F4360, 822F41E0):
+
+| Dispositivo | Registro | Cantidad | Contenido |
+|---|---|---|---|
+| 1152 | 0x4800 | 192 | constantes fetch (texturas y vértices) |
+| 1920 | 0x4000 | 1024 | constantes del vertex shader |
+| 6016 | 0x4400 | 1024 | constantes del pixel shader |
+| 10112 | 0x4900 | 40 | constantes bool y loop |
+| 10272 | 0x2388 | 24 | |
+| 10368 | 0x2000 | 16 | |
+| 10444 | 0x2100 | 21 | |
+| 10528 | 0x2180 | 5 | |
+| 10548 | 0x2200 | 12 | |
+| 10596 | 0x2280 | 21 | |
+| 10680 | 0x2300 | 38 | |
+| 10832 | 0x2380 | 8 | |
+
+Otros campos: 12816 superficies de color (4), 12832 profundidad, 12836 streams
+de vértices, 12904 strides, 13068 vertex shader, 13072 pixel shader.
+
+Verificación (partido, comparando con los registros que recibe la GPU emulada):
+en los dibujos del juego (sin listas de rectángulos ni de puntos) 2409 de 2425
+registros coinciden en el 100 %. No coinciden: c252–c255 del pixel shader y
+0x48BE, 0x2102, 0x2319 (causa sin confirmar; los escribe otra ruta).
+Los dibujos de rectángulos y de un punto que no pasan por las tres funciones
+interceptadas (limpiezas, resoluciones y similares) faltan por cubrir.
+La prueba comprueba que cada valor aparece entre los leídos por el motor, no el
+orden dibujo por dibujo.
