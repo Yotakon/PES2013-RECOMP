@@ -110,3 +110,24 @@ Se aplica en PC encima de `pc-frame-replay.patch`. Aún no está en `patches/`.
 - En PC (llvmpipe, render por CPU) es más lento: ~1,1 s por cuadro frente a ~0,9 s. Sospecha, sin
   medir por separado: las copias MSAA de carga y guardado. Falta quitarlas y medir en el 865.
 - Sin comprobar: un cuadro de juego en movimiento, donde los dos tiles no dibujan lo mismo.
+
+## Sin emulación de la GPU (decisión del usuario, 2026-12-30)
+
+El motor sustituye las llamadas Direct3D del juego por Vulkan; no lee los comandos de la GPU de la
+consola. No se publican APK intermedios: solo cuando haya una mejora real que probar.
+
+### Funciones de dibujo (interceptadas en PC con REX_HOOK_RAW; r3 = dispositivo D3D)
+
+| Función | Identificación | Argumentos observados | Base |
+|---|---|---|---|
+| sub_822F07B0 | DrawVertices | r4 primitiva, r5 primer vértice, r6 nº de vértices | argumentos en ejecución |
+| sub_822F0BC8 | DrawIndexedVertices | r4 primitiva, r5 vértice base, r6 primer índice, r7 nº de índices | argumentos en ejecución |
+| sub_822F02F0 | probable BeginVertices | r4 primitiva, r5 nº de vértices, r6 paso en bytes | argumentos; falta confirmar el valor devuelto |
+| sub_822ED748 | Resolve | ver arriba | medido antes |
+| sub_822EE998 | BeginTiling | ver arriba | medido antes |
+| sub_822EE828 | SetPredication | ver arriba | medido antes |
+| sub_822F20C0 | Swap | | único llamador de la función que escribe XE_SWAP |
+
+El rango 0x822D0000-0x82310000 tiene además funciones internas que escriben comandos (borrados,
+carga de shaders, fences). Falta identificar las que fijan estado: texturas, shaders, flujos de
+vértices, índices, constantes y estados de dibujo.
