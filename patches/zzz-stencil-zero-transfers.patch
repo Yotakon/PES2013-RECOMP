@@ -1,0 +1,192 @@
+diff -ru a/src/gpu/xenos/pipeline/render_target/cache.cpp b/src/gpu/xenos/pipeline/render_target/cache.cpp
+--- a/src/gpu/xenos/pipeline/render_target/cache.cpp	2026-12-30 20:53:15.608801813 -0500
++++ b/src/gpu/xenos/pipeline/render_target/cache.cpp	2026-12-30 20:53:15.610376284 -0500
+@@ -734,6 +734,42 @@
+   return true;
+ }
+ 
++void RenderTargetCache::MarkStencilZeroed(xenos::reg::RB_DEPTHCONTROL normalized_depth_control,
++                                          u32 normalized_color_mask, const Shader& vertex_shader,
++                                          const Shader* pixel_shader,
++                                          RenderTarget& depth_render_target) {
++  if (!(GetOverwrittenRenderTargets(register_file_, normalized_depth_control,
++                                    normalized_color_mask, pixel_shader) &
++        kOverwrittenStencil)) {
++    return;
++  }
++  if (normalized_depth_control.stencilzpass != xenos::StencilOp::kZero &&
++      register_file_.Get<xenos::reg::RB_STENCILREFMASK>(xenos::Register::RB_STENCILREFMASK)
++          .stencilref) {
++    return;
++  }
++  const auto covered = draw_extent_estimator_.EstimateCoveredRectangle(
++      vertex_shader, IsDrawResolutionScaled(), shared_memory_);
++  if (!covered) {
++    return;
++  }
++  const RenderTargetKey key = depth_render_target.GetKey();
++  const u32 samples_x = key.msaa_samples >= xenos::MSAASamples::k4X ? 2 : 1;
++  const u32 samples_y = key.msaa_samples >= xenos::MSAASamples::k2X ? 2 : 1;
++  // Only tiles whose every sample is inside the rectangle.
++  const u32 tile_w = xenos::kEDRAMTileWidthSamples, tile_h = xenos::kEDRAMTileHeightSamples;
++  const u32 left = (covered->x * samples_x + tile_w - 1) / tile_w;
++  const u32 top = (covered->y * samples_y + tile_h - 1) / tile_h;
++  const u32 pitch = key.GetPitchTiles();
++  const u32 right = std::min((covered->x + covered->width) * samples_x / tile_w, pitch);
++  const u32 bottom = (covered->y + covered->height) * samples_y / tile_h;
++  for (u32 row = top; row < bottom && row * pitch < xenos::kEDRAMTileCount; ++row) {
++    const u32 row_start = key.base_tiles + row * pitch;
++    depth_render_target.SetStencilNonZero(row_start + left, row_start + std::max(left, right),
++                                          false);
++  }
++}
++
+ u32 RenderTargetCache::GetLastUpdateBoundRenderTargets(u32* depth_and_color_formats_out) const {
+   if (GetPath() != Path::kHostRenderTargets) {
+     if (depth_and_color_formats_out) {
+diff -ru a/src/gpu/xenos/pipeline/render_target/cache.h b/src/gpu/xenos/pipeline/render_target/cache.h
+--- a/src/gpu/xenos/pipeline/render_target/cache.h	2026-12-30 20:53:15.615978937 -0500
++++ b/src/gpu/xenos/pipeline/render_target/cache.h	2026-12-30 20:53:15.617582226 -0500
+@@ -11,6 +11,7 @@
+ 
+ #pragma once
+ 
++#include <bitset>
+ #include <cmath>
+ #include <cstdint>
+ #include <functional>
+@@ -256,6 +257,21 @@
+     void SetHostMemoryUsage(u64 host_memory_usage) { host_memory_usage_ = host_memory_usage; }
+     /** Frame of the last lookup for a draw or a resolve clear, from GetRenderTargetUseFrame. */
+     u64 GetLastUseFrame() const { return last_use_frame_; }
++
++    // EDRAM tiles whose stencil in this depth render target may be nonzero. A clear bit is a
++    // guarantee, so copying stencil from such tiles is the same as clearing it to zero.
++    bool IsStencilNonZero(u32 start_tiles, u32 end_tiles) const {
++      for (u32 i = start_tiles; i < end_tiles; ++i) {
++        if (stencil_nonzero_[i & (xenos::kEDRAMTileCount - 1)]) return true;
++      }
++      return false;
++    }
++    void SetStencilNonZero(u32 start_tiles, u32 end_tiles, bool nonzero) {
++      for (u32 i = start_tiles; i < end_tiles; ++i) {
++        stencil_nonzero_[i & (xenos::kEDRAMTileCount - 1)] = nonzero;
++      }
++    }
++    void SetStencilNonZeroEverywhere() { stencil_nonzero_.set(); }
+     void SetLastUseFrame(u64 frame) { last_use_frame_ = frame; }
+ 
+    protected:
+@@ -265,8 +281,13 @@
+     RenderTargetKey key_;
+     u64 host_memory_usage_ = 0;
+     u64 last_use_frame_ = 0;
++    std::bitset<xenos::kEDRAMTileCount> stencil_nonzero_;
+   };
+ 
++  // Marks as zero the stencil tiles that this draw proves to overwrite with zero.
++  void MarkStencilZeroed(xenos::reg::RB_DEPTHCONTROL normalized_depth_control,
++                         u32 normalized_color_mask, const Shader& vertex_shader,
++                         const Shader* pixel_shader, RenderTarget& depth_render_target);
+   /**
+    * Range of EDRAM 80x16 sample tiles whose contents move between host render targets. A transfer
+    * writes the depth or color part, the stencil of a depth render target, or both.
+diff -ru a/src/gpu/xenos/vulkan/render_target_cache.cpp b/src/gpu/xenos/vulkan/render_target_cache.cpp
+--- a/src/gpu/xenos/vulkan/render_target_cache.cpp	2026-12-30 20:53:15.600186608 -0500
++++ b/src/gpu/xenos/vulkan/render_target_cache.cpp	2026-12-30 20:53:15.602446181 -0500
+@@ -1358,6 +1358,33 @@
+       PerformTransfersAndResolveClears(1 + xenos::kMaxColorRenderTargets,
+                                        depth_and_color_render_targets, GetLastUpdateTransfers());
+ 
++      // After the transfers, so that they do not overwrite what this draw may write.
++      if (normalized_depth_control.stencil_enable && depth_and_color_render_targets[0]) {
++        auto ref_mask = GetRegisterFile().Get<xenos::reg::RB_STENCILREFMASK>(
++            xenos::Register::RB_STENCILREFMASK);
++        auto ref_mask_back = GetRegisterFile().Get<xenos::reg::RB_STENCILREFMASK>(
++            xenos::Register::RB_STENCILREFMASK_BF);
++        auto writes_nonzero = [](xenos::StencilOp op, u32 ref) {
++          return op != xenos::StencilOp::kKeep && op != xenos::StencilOp::kZero &&
++                 !(op == xenos::StencilOp::kReplace && ref == 0);
++        };
++        const auto& dc = normalized_depth_control;
++        bool nonzero = writes_nonzero(dc.stencilfail, ref_mask.stencilref) ||
++                       writes_nonzero(dc.stencilzpass, ref_mask.stencilref) ||
++                       writes_nonzero(dc.stencilzfail, ref_mask.stencilref);
++        if (dc.backface_enable) {
++          nonzero |= writes_nonzero(dc.stencilfail_bf, ref_mask_back.stencilref) ||
++                     writes_nonzero(dc.stencilzpass_bf, ref_mask_back.stencilref) ||
++                     writes_nonzero(dc.stencilzfail_bf, ref_mask_back.stencilref);
++        }
++        if (nonzero) {
++          depth_and_color_render_targets[0]->SetStencilNonZeroEverywhere();
++        } else {
++          MarkStencilZeroed(normalized_depth_control, normalized_color_mask, vertex_shader,
++                            pixel_shader, *depth_and_color_render_targets[0]);
++        }
++      }
++
+       if (depth_and_color_render_targets[0]) {
+         render_pass_key.depth_and_color_used |= 1 << 0;
+         render_pass_key.depth_format = depth_and_color_render_targets[0]->GetKey().GetDepthFormat();
+@@ -4538,6 +4565,33 @@
+                   ? host_depth_source_vulkan_rt->GetKey().msaa_samples
+                   : xenos::MSAASamples::k1X;
+           if (j) {
++            if (source_rt_key.is_depth) {
++              // The clear of all the transfer rectangles already writes zero; the bits are only
++              // drawn over the tiles whose source stencil may be something else.
++              stencil_clear_rectangle_count += transfer.GetRectangles(
++                  dest_rt_key.base_tiles, dest_pitch_tiles, dest_rt_key.msaa_samples,
++                  dest_is_64bpp, nullptr, true);
++              new_transfer_shader_key.mode = TransferMode::kDepthToStencilBit;
++              for (u32 tile = transfer.start_tiles; tile < transfer.end_tiles;) {
++                if (!source_vulkan_rt.IsStencilNonZero(tile, tile + 1)) {
++                  ++tile;
++                  continue;
++                }
++                Transfer run = transfer;
++                run.start_tiles = tile;
++                while (tile < transfer.end_tiles &&
++                       source_vulkan_rt.IsStencilNonZero(tile, tile + 1)) {
++                  ++tile;
++                }
++                run.end_tiles = tile;
++                run.host_depth_source = nullptr;
++                if (run.GetRectangles(dest_rt_key.base_tiles, dest_pitch_tiles,
++                                      dest_rt_key.msaa_samples, dest_is_64bpp, nullptr, true)) {
++                  current_transfer_invocations_.emplace_back(run, new_transfer_shader_key);
++                }
++              }
++              continue;
++            }
+             new_transfer_shader_key.mode = source_rt_key.is_depth
+                                                ? TransferMode::kDepthToStencilBit
+                                                : TransferMode::kColorToStencilBit;
+@@ -4608,6 +4662,17 @@
+         }
+       }
+ 
++      if (dest_rt_key.is_depth) {
++        for (const Transfer& transfer : current_transfers) {
++          // Without the stencil part, the old stencil of these tiles stays, which is not known.
++          const bool from_depth = transfer.has_stencil && transfer.source->GetKey().is_depth;
++          for (u32 tile = transfer.start_tiles; tile < transfer.end_tiles; ++tile) {
++            dest_vulkan_rt.SetStencilNonZero(
++                tile, tile + 1, !from_depth || transfer.source->IsStencilNonZero(tile, tile + 1));
++          }
++        }
++      }
++
+       command_processor_.SubmitBarriersAndEnterRenderTargetCacheRenderPass(
+           transfer_render_pass, transfer_framebuffer, transfer_dest_view, dest_rt_key.is_depth);
+ 
+@@ -4917,6 +4982,9 @@
+         resolve_clear_attachment.aspectMask =
+             VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT;
+         u32 depth_guest_clear_value = (static_cast<u32>(clear_value) >> 8) & 0xFFFFFF;
++        if (static_cast<u32>(clear_value) & 0xFF) {
++          dest_vulkan_rt.SetStencilNonZeroEverywhere();
++        }
+         switch (dest_rt_key.GetDepthFormat()) {
+           case xenos::DepthRenderTargetFormat::kD24S8:
+             resolve_clear_attachment.clearValue.depthStencil.depth =

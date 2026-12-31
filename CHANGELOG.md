@@ -1,5 +1,9 @@
 # Versiones
 
+## 1.9
+
+- Menos trabajo de GPU al copiar la profundidad: el stencil solo se redibuja donde puede no ser cero.
+
 ## 1.8
 
 - El registro de rendimiento guarda cuánto tarda la GPU en cada pasada de dibujo (logs/passes.csv).
