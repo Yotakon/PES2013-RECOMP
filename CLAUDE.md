@@ -28,3 +28,4 @@ This project is a PES 2013 recompilation with a custom Vulkan rendering engine o
 - La 1.8 mide el tiempo de GPU por pasada (`patches/zzz-pass-timing.patch`, `logs/passes.csv`, opción «Prueba de píxeles»). Probado en PC; faltan los datos del Retroid. No elegir qué optimizar antes de tenerlos.
 - Datos del Retroid (1.8, partido): ~40 ms por cuadro; copias EDRAM 8 ms, resoluciones 5,9, texturas 4; píxeles ~15 ms.
 - La 1.9 (saltar redibujados de stencil) se retiró en la 1.10: en el Retroid las copias EDRAM bajaron de 8,0 a 5,8 ms en escenas no comparables, sin más FPS, y el usuario vio una textura cian al arrancar (causa sin confirmar). Probar el arranque además de un cuadro suelto antes de publicar.
+- Decisión del usuario (2026-12-30): dejar de emular la GPU. El motor intercepta las funciones Direct3D del juego (inventario en `docs/motor-nativo.md`, rama `motor-nativo`). No publicar APK intermedios sin una mejora real.
