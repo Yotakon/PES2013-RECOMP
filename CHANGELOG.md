@@ -1,5 +1,10 @@
 # Versiones
 
+## 1.11
+
+- Instrumento de rendimiento: `logs/partido.csv` guarda 600 cuadros desde la primera pasada principal de partido con copias/lecturas, esperas de fences, resolución y creación de pipelines; nueva opción «Prueba de partido (600 cuadros)».
+- `logs/perf.csv` añade contadores por cuadro de bytes de resolve/readback, esperas de readback y de fence de cuadro, y tiempo de creación/espera de pipelines.
+
 ## 1.10
 
 - Se retira el cambio de la 1.9 en la copia de profundidad: no demostró más FPS en el dispositivo.

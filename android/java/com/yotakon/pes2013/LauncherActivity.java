@@ -42,6 +42,7 @@ public class LauncherActivity extends Activity {
   private static final String VIBRATION = "vibration";
   private static final String PERF = "perf";
   private static final String PROBE = "probe";
+  private static final String MATCH = "match_test";
   private static final String SPANISH = "spanish";
   private static final String STORAGE = "/storage/emulated/0";
 
@@ -420,14 +421,15 @@ public class LauncherActivity extends Activity {
     args.add("--hid.pad_map=" + padMap());
     args.add("--apu.mute=" + !flag(SOUND, true));
     args.add("--hid.vibration=" + flag(VIBRATION, true));
-    if (flag(PERF, true)) {
+    boolean perf = flag(PERF, true) || flag(MATCH, false);
+    if (perf) {
       new File(GAME_DIR, "logs").mkdirs();
       args.add("--perf.counters_csv=" + GAME_DIR + "/logs/perf.csv");
       args.add("--perf.gpu_timing=true");
     }
     // The renderer runs the pixel test while this file exists.
     File probe = new File(GAME_DIR, "logs/sonda");
-    if (flag(PERF, true) && flag(PROBE, false)) {
+    if (perf && flag(PROBE, false)) {
       try {
         probe.createNewFile();
       } catch (IOException e) {
@@ -436,6 +438,18 @@ public class LauncherActivity extends Activity {
       }
     } else {
       probe.delete();
+    }
+    // Match test: 600 frames of perf counters from the first match main pass, to partido.csv.
+    File match = new File(GAME_DIR, "logs/partido");
+    if (flag(MATCH, false)) {
+      try {
+        match.createNewFile();
+      } catch (IOException e) {
+        status = e.getMessage();
+        return;
+      }
+    } else {
+      match.delete();
     }
     Intent game = new Intent().setClassName(getPackageName(), "dev.rexglue.app.ReXActivity");
     game.putExtra("args", args.toArray(new String[0]));
@@ -548,6 +562,7 @@ public class LauncherActivity extends Activity {
         rows.add(toggle("Vibración", VIBRATION, true, "Sí", "No"));
         rows.add(toggle("Registrar rendimiento", PERF, true, "Sí", "No"));
         rows.add(toggle("Prueba de píxeles", PROBE, false, "Sí", "No"));
+        rows.add(toggle("Prueba de partido (600 cuadros)", MATCH, false, "Sí", "No"));
         rows.add(new Row("Controles", null, () -> {
           screen = Screen.CONTROLS;
           focus = 0;
@@ -575,7 +590,7 @@ public class LauncherActivity extends Activity {
         rows.add(text("Juego: " + GAME_DIR
             + (hasGame() ? " (correcto)" : " (incompleto)")));
         rows.add(text("Partidas y DLC: " + GAME_DIR + "/user"));
-        rows.add(text("Rendimiento: con el registro activado, juega un partido y envía logs/passes.csv, logs/perf.csv y logs/cpu.txt"));
+        rows.add(text("Rendimiento: con la prueba de partido activada, entra a un partido y envía logs/partido.csv, logs/passes.csv y logs/perf.csv"));
         break;
       case CREDITS:
         rows.add(text("PES 2013 Recomp " + version()));

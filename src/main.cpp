@@ -31,6 +31,8 @@ class Pes2013App : public rex::app::TitleApp {
                 "/storage/emulated/0/PES2013Recomp/logs/perf_anterior.csv");
     std::rename("/storage/emulated/0/PES2013Recomp/logs/passes.csv",
                 "/storage/emulated/0/PES2013Recomp/logs/passes_anterior.csv");
+    std::rename("/storage/emulated/0/PES2013Recomp/logs/partido.csv",
+                "/storage/emulated/0/PES2013Recomp/logs/partido_anterior.csv");
     // Where the renderer writes the GPU time of each pass (patches/zzz-pass-timing.patch).
     setenv("P13_LOG_DIR", "/storage/emulated/0/PES2013Recomp/logs", 1);
     std::system(

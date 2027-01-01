@@ -1,0 +1,273 @@
+diff --git a/src/gpu/xenos/vulkan/command_processor.cpp b/src/gpu/xenos/vulkan/command_processor.cpp
+index ea45215..a8b3af7 100644
+--- a/src/gpu/xenos/vulkan/command_processor.cpp
++++ b/src/gpu/xenos/vulkan/command_processor.cpp
+@@ -3993,6 +3993,7 @@ bool VulkanCommandProcessor::IssueCopy() {
+                                        written_address, written_length)) {
+       return false;
+     }
++    REX_PERF_ADD("resolve_bytes", written_length);
+     if (written_length) {
+       const std::pair<u32, u32> range(written_address, written_length);
+       if (std::find(lazy_resolves_.begin(), lazy_resolves_.end(), range) == lazy_resolves_.end()) {
+@@ -4010,8 +4011,12 @@ bool VulkanCommandProcessor::IssueCopy() {
+           : GetReadbackResolveMode(GetVulkanSettings().readback_resolve.Get());
+   if (readback_mode == ReadbackResolveMode::kDisabled) {
+     u32 written_address, written_length;
+-    return render_target_cache_->Resolve(physical_memory_, *shared_memory_, *texture_cache_,
+-                                         written_address, written_length);
++    if (!render_target_cache_->Resolve(physical_memory_, *shared_memory_, *texture_cache_,
++                                       written_address, written_length)) {
++      return false;
++    }
++    REX_PERF_ADD("resolve_bytes", written_length);
++    return true;
+   }
+ 
+   return IssueCopyReadbackResolvePath();
+@@ -4113,6 +4118,7 @@ bool VulkanCommandProcessor::IssueCopyReadbackResolvePath() {
+     return false;
+   }
+ 
++  REX_PERF_ADD("resolve_bytes", written_length);
+   if (!written_length) {
+     return true;
+   }
+@@ -4317,6 +4323,8 @@ bool VulkanCommandProcessor::IssueCopyReadbackResolvePath() {
+     readback_region.size = written_length;
+     deferred_command_buffer_.CmdVkCopyBuffer(resolve_downscale_buffer_,
+                                              readback.buffers[write_index], 1, &readback_region);
++    REX_PERF_INC("readback_copies");
++    REX_PERF_ADD("readback_bytes", written_length);
+   } else {
+     shared_memory_->Use(VulkanSharedMemory::Usage::kRead);
+     OrderReadbackSlotWrite(readback, write_index);
+@@ -4328,6 +4336,8 @@ bool VulkanCommandProcessor::IssueCopyReadbackResolvePath() {
+     readback_region.size = written_length;
+     deferred_command_buffer_.CmdVkCopyBuffer(shared_memory_->GetBuffer(),
+                                              readback.buffers[write_index], 1, &readback_region);
++    REX_PERF_INC("readback_copies");
++    REX_PERF_ADD("readback_bytes", written_length);
+   }
+ 
+   PushBufferMemoryBarrier(readback.buffers[write_index], 0, written_length,
+@@ -4351,16 +4361,25 @@ bool VulkanCommandProcessor::IssueCopyReadbackResolvePath() {
+   u32 read_index = write_index;
+   switch (read_plan.source) {
+     case readback::ResolveReadSource::kNone:
++      REX_PERF_INC("readback_none");
+       return true;
+-    case readback::ResolveReadSource::kWrittenSlot:
++    case readback::ResolveReadSource::kWrittenSlot: {
++      REX_PERF_INC("readback_written");
++      [[maybe_unused]] const u64 readback_wait_start = rex::Clock::GetHostTickCount();
+       if (!AwaitAllQueueOperationsCompletion()) {
++        REX_PERF_ADD("readback_wait_us", HostMicrosecondsSince(readback_wait_start));
+         return true;
+       }
++      REX_PERF_ADD("readback_wait_us", HostMicrosecondsSince(readback_wait_start));
+       break;
++    }
+     case readback::ResolveReadSource::kPreviousSlot:
++      REX_PERF_INC("readback_previous");
+       // Never read a slot whose copy is still in flight.
+       if (read_plan.await_submission) {
++        [[maybe_unused]] const u64 readback_wait_start = rex::Clock::GetHostTickCount();
+         CheckSubmissionFenceAndDeviceLoss(read_plan.await_submission);
++        REX_PERF_ADD("readback_wait_us", HostMicrosecondsSince(readback_wait_start));
+         if (submission_completed_ < read_plan.await_submission) {
+           return true;
+         }
+@@ -4594,6 +4613,9 @@ void VulkanCommandProcessor::ShutdownGPUTiming() {
+ // Frames per report, and of those spent with and without pixels when the probe is on.
+ constexpr u32 kP13Report = 300, kP13ProbeFrom = 240;
+ constexpr u32 kP13ProbeBit = 1u << 31;
++// Main pass of a match (docs/motor-nativo.md): 640 wide, 2x MSAA, color base 736.
++constexpr u32 kP13MatchPassTag = 640u | (1u << 14) | (736u << 16);
++constexpr u32 kP13MatchFrames = 600;
+ 
+ static long P13ReadNumber(const char* path) {
+   long value = -1;
+@@ -4611,6 +4633,9 @@ void VulkanCommandProcessor::P13CountDraw(u32 indices) {
+   u32 tag = surface.surface_pitch | (u32(surface.msaa_samples) << 14) |
+             ((register_file_->values[0x2001] & 0xFFF) << 16) |
+             (p13_probe_ ? kP13ProbeBit : 0);
++  if ((tag & ~kP13ProbeBit) == kP13MatchPassTag) {
++    p13_match_seen_ = true;
++  }
+   deferred_command_buffer_.SetPass(tag);
+   P13Pass& pass = p13_passes_[tag];
+   ++pass.draws;
+@@ -4622,15 +4647,78 @@ void VulkanCommandProcessor::P13EndFrame() {
+   if (!directory || gpu_work_pool_ == VK_NULL_HANDLE) {
+     return;
+   }
++  const std::string log_dir(directory);
+   if (!p13_frame_) {
+-    p13_probe_enabled_ = !access((std::string(directory) + "/sonda").c_str(), F_OK);
++    p13_probe_enabled_ = !access((log_dir + "/sonda").c_str(), F_OK);
++    p13_match_test_ = access((log_dir + "/partido").c_str(), F_OK) == 0;
+   }
+   ++p13_frame_;
+   p13_probe_ = p13_probe_enabled_ && p13_frame_ % kP13Report >= kP13ProbeFrom;
++
++  // Match test: 600 frames from the first frame with the match main pass, bounded CSV.
++  if (p13_match_test_ && !p13_match_done_) {
++    const std::string match_path = log_dir + "/partido.csv";
++    if (!p13_match_active_ && p13_match_seen_) {
++      p13_match_active_ = true;
++      p13_match_frames_ = 0;
++      if (FILE* out = fopen(match_path.c_str(), "w")) {
++        fputs("frame,wall_ms,cpu_ms,gpu_ms,draw_ms,edram_ms,resolve_ms,texture_ms,upload_ms,"
++              "swap_ms,other_ms,resolve_copies,resolve_bytes,readback_copies,readback_bytes,"
++              "readback_wait_ms,readback_none,readback_written,readback_previous,"
++              "frame_await_calls,frame_await_ms,gpu_wait_ms,cmd_stalls,draw_calls,render_passes,"
++              "submissions,placeholder_draws,skipped_frames,pipelines_created,pipeline_create_ms,"
++              "pipeline_await_ms,gpu_clock_mhz,gpu_temp_c\n",
++              out);
++        fclose(out);
++      }
++    }
++    p13_match_seen_ = false;
++    if (p13_match_active_) {
++      const auto snapshot = [](const char* name) -> f64 {
++        if (auto id = rex::platform::FindCounter(name)) {
++          return static_cast<f64>(rex::platform::GetSnapshotCounter(*id));
++        }
++        return 0.0;
++      };
++      const long clock = P13ReadNumber("/sys/class/kgsl/kgsl-3d0/gpuclk");
++      const long temperature = P13ReadNumber("/sys/class/kgsl/kgsl-3d0/temp");
++      if (FILE* out = fopen(match_path.c_str(), "a")) {
++        fprintf(out,
++                "%llu,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,"
++                "%.0f,%.0f,%.0f,%.0f,%.2f,%.0f,%.0f,%.0f,%.0f,%.2f,%.2f,%.0f,"
++                "%.0f,%.0f,%.0f,%.0f,%.0f,%.0f,%.2f,%.2f,%ld,%.1f\n",
++                static_cast<unsigned long long>(p13_match_frames_),
++                snapshot("frame_us") / 1000.0, snapshot("gpu_thread_cpu_us") / 1000.0,
++                snapshot("gpu_busy_us") / 1000.0, snapshot("gpu_draw_us") / 1000.0,
++                snapshot("gpu_edram_transfer_us") / 1000.0,
++                snapshot("gpu_resolve_us") / 1000.0, snapshot("gpu_texture_us") / 1000.0,
++                snapshot("gpu_upload_us") / 1000.0, snapshot("gpu_swap_us") / 1000.0,
++                snapshot("gpu_other_us") / 1000.0, snapshot("resolve_copies"),
++                snapshot("resolve_bytes"), snapshot("readback_copies"),
++                snapshot("readback_bytes"), snapshot("readback_wait_us") / 1000.0,
++                snapshot("readback_none"), snapshot("readback_written"),
++                snapshot("readback_previous"), snapshot("frame_await_calls"),
++                snapshot("frame_await_us") / 1000.0, snapshot("gpu_wait_us") / 1000.0,
++                snapshot("command_buffer_stalls"), snapshot("draw_calls"),
++                snapshot("render_passes_begun"), snapshot("gpu_submissions"),
++                snapshot("async_placeholder_draws_skipped"), snapshot("frames_skipped_incomplete"),
++                snapshot("pipelines_created_on_gpu_thread"),
++                snapshot("pipeline_create_us") / 1000.0,
++                snapshot("pipeline_await_us") / 1000.0, clock / 1000000, temperature / 1000.0);
++        fclose(out);
++      }
++      if (++p13_match_frames_ >= kP13MatchFrames) {
++        p13_match_active_ = false;
++        p13_match_done_ = true;
++        REXGPU_INFO("P13: prueba de partido completa, {} cuadros en {}", kP13MatchFrames,
++                    match_path);
++      }
++    }
++  }
+   if (++p13_frames_ < kP13Report) {
+     return;
+   }
+-  const std::string path = std::string(directory) + "/passes.csv";
++  const std::string path = log_dir + "/passes.csv";
+   const bool fresh = access(path.c_str(), F_OK) != 0;
+   if (FILE* out = fopen(path.c_str(), "a")) {
+     if (fresh) {
+@@ -5045,7 +5133,16 @@ bool VulkanCommandProcessor::BeginSubmission(bool is_guest_command) {
+   // The fence check reclaims transient resources early and limits queued frames.
+   u64 await_submission =
+       is_opening_frame ? closed_frame_submissions_[frame_current_ % kMaxFramesInFlight] : 0;
++#ifdef REXGLUE_ENABLE_PERF_COUNTERS
++  const u64 frame_await_start = rex::Clock::GetHostTickCount();
++#endif
+   CheckSubmissionFenceAndDeviceLoss(await_submission);
++#ifdef REXGLUE_ENABLE_PERF_COUNTERS
++  if (is_opening_frame && await_submission) {
++    REX_PERF_INC("frame_await_calls");
++    REX_PERF_ADD("frame_await_us", HostMicrosecondsSince(frame_await_start));
++  }
++#endif
+   if (device_lost_ || submission_completed_ < await_submission) {
+     return false;
+   }
+diff --git a/src/gpu/xenos/vulkan/command_processor.h b/src/gpu/xenos/vulkan/command_processor.h
+index d144ec2..a108618 100644
+--- a/src/gpu/xenos/vulkan/command_processor.h
++++ b/src/gpu/xenos/vulkan/command_processor.h
+@@ -813,6 +813,12 @@ class VulkanCommandProcessor : public CommandProcessor {
+   /** True while screen sized passes are clipped to one pixel, to time everything but pixels. */
+   bool p13_probe_ = false;
+   bool p13_probe_enabled_ = false;
++  // Match test (logs/partido): bounded per-frame CSV from the first match main pass.
++  bool p13_match_test_ = false;
++  bool p13_match_seen_ = false;
++  bool p13_match_active_ = false;
++  bool p13_match_done_ = false;
++  u32 p13_match_frames_ = 0;
+   void P13CountDraw(u32 indices);
+   void P13EndFrame();
+ #endif
+diff --git a/src/gpu/xenos/vulkan/pipeline_cache.cpp b/src/gpu/xenos/vulkan/pipeline_cache.cpp
+index 2086fc2..c5f57ac 100644
+--- a/src/gpu/xenos/vulkan/pipeline_cache.cpp
++++ b/src/gpu/xenos/vulkan/pipeline_cache.cpp
+@@ -1105,7 +1105,14 @@ void VulkanPipelineCache::AwaitPipelineCreation() {
+     creation_completion_set_event_ = true;
+   }
+   creation_request_cond_.notify_all();
++#ifdef REXGLUE_ENABLE_PERF_COUNTERS
++  const u64 pipeline_await_start = rex::Clock::GetHostTickCount();
++#endif
+   rex::platform::Wait(creation_completion_event_.get(), false);
++#ifdef REXGLUE_ENABLE_PERF_COUNTERS
++  REX_PERF_ADD("pipeline_await_us", (rex::Clock::GetHostTickCount() - pipeline_await_start) *
++                                         1000000 / rex::Clock::GetHostTickFrequency());
++#endif
+ }
+ 
+ void VulkanPipelineCache::GetPipelineAndLayoutByHandle(
+@@ -2253,8 +2260,15 @@ bool VulkanPipelineCache::CreatePipeline(const PipelineCreationArguments& creati
+   const gpu::vulkan::VulkanDevice::Functions& dfn = vulkan_device->GetFunctions();
+   const VkDevice device = vulkan_device->GetDevice();
+   VkPipeline pipeline;
++#ifdef REXGLUE_ENABLE_PERF_COUNTERS
++  const u64 pipeline_create_start = rex::Clock::GetHostTickCount();
++#endif
+   VkResult create_result = dfn.vkCreateGraphicsPipelines(device, driver_cache_, 1,
+                                                          &pipeline_create_info, nullptr, &pipeline);
++#ifdef REXGLUE_ENABLE_PERF_COUNTERS
++  REX_PERF_ADD("pipeline_create_us", (rex::Clock::GetHostTickCount() - pipeline_create_start) *
++                                          1000000 / rex::Clock::GetHostTickFrequency());
++#endif
+   if (create_result != VK_SUCCESS) {
+     u64 ps_hash = creation_arguments.pixel_shader
+                       ? creation_arguments.pixel_shader->GetShader().GetUcodeDataHash()
+diff --git a/src/gpu/xenos/xenos_counters.h b/src/gpu/xenos/xenos_counters.h
+index 56ececa..0225aa0 100644
+--- a/src/gpu/xenos/xenos_counters.h
++++ b/src/gpu/xenos/xenos_counters.h
+@@ -89,6 +89,18 @@ inline constexpr auto kXenosCounters = std::to_array<XenosCounter>({
+     {"gpu_upload_us"},
+     {"gpu_swap_us"},
+     {"gpu_mark_overflows"},
++    // P13: resolve/readback, frame fence waits and pipeline creation, per frame.
++    {"resolve_bytes"},
++    {"readback_copies"},
++    {"readback_bytes"},
++    {"readback_wait_us"},
++    {"readback_none"},
++    {"readback_written"},
++    {"readback_previous"},
++    {"frame_await_calls"},
++    {"frame_await_us"},
++    {"pipeline_create_us"},
++    {"pipeline_await_us"},
+ });
+ 
+ /**
