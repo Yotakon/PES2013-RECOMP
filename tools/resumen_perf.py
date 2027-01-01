@@ -30,6 +30,12 @@ def med(rows, names, scale=1.0):
     return statistics.median(values) if values else 0.0
 
 
+def ms(rows, ms_name, us_name):
+    if ms_name in rows[0]:
+        return med(rows, [ms_name])
+    return med(rows, [us_name], 0.001)
+
+
 def summary(rows, label):
     wall = med(rows, ["wall_ms", "frame_us"], 1.0)
     if "frame_us" in rows[0] and "wall_ms" not in rows[0]:
@@ -51,11 +57,11 @@ def summary(rows, label):
         ("copies", med(rows, ["resolve_copies"])),
         ("rb_copies", med(rows, ["readback_copies"])),
         ("rb_KB", med(rows, ["readback_bytes"]) / 1024.0),
-        ("rb_wait", med(rows, ["readback_wait_ms"])),
+        ("rb_wait", ms(rows, "readback_wait_ms", "readback_wait_us")),
         ("rb_none", med(rows, ["readback_none"])),
         ("rb_prev", med(rows, ["readback_previous"])),
-        ("frame_wait", med(rows, ["frame_await_ms", "gpu_wait_us"], 0.001)),
-        ("gpu_wait", med(rows, ["gpu_wait_ms", "gpu_wait_us"], 0.001)),
+        ("frame_wait", ms(rows, "frame_await_ms", "frame_await_us")),
+        ("gpu_wait", ms(rows, "gpu_wait_ms", "gpu_wait_us")),
         ("stalls", med(rows, ["cmd_stalls", "command_buffer_stalls"])),
         ("draws", med(rows, ["draw_calls"])),
         ("passes", med(rows, ["render_passes", "render_passes_begun"])),
