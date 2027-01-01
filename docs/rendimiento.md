@@ -49,8 +49,10 @@ hilo `GPU Commands` espera en `vkWaitForFences`: el límite es la GPU.
 Cada experimento: una opción por ejecución, `Prueba de partido (600 cuadros)` activada, mismo
 procedimiento (entrar a un partido), comparar con `tools/resumen_perf.py logs/partido.csv --inicio 60`.
 
-1. `gpu.xenos.native_2x_msaa=false`: debe bajar la pasada 640/1/736 en `logs/passes.csv`
-   (`gpu_ms_total/300`, hoy ~32 ms) y `draw_ms`/`resolve_ms`; validar imagen y aprobar el cambio de AA.
+1. ~~`gpu.xenos.native_2x_msaa=false`~~ **descartado**: en `render_target_cache.cpp`,
+   `native_2x_msaa=false` crea objetivos de 4x y usa una máscara de 2 muestras (4x emulado), no
+   desactiva el MSAA. Medido en el dispositivo: la pasada 640/1/736 sigue en 15-31 ms (6,5-30,9 ms
+   por bloque) y el rendimiento no mejora; se retira la opción del launcher.
 2. `gpu.xenos.readback_resolve` `fast` frente a `lazy`/`some`: deben bajar `readback_wait_ms`,
    `readback_copies`, `readback_bytes` y `resolve_ms`; imagen idéntica y sin errores de textura.
 3. `gpu.xenos.exact_write_invalidation=true`: deben bajar `textures_loaded` (hoy ~21,5/cuadro),

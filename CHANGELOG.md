@@ -1,5 +1,9 @@
 # Versiones
 
+## 1.14
+
+- Se retira la opción «MSAA 2x nativo»: desactivarla no quita MSAA, lo emula con 4x (máscara de 2 muestras) y no mejora el rendimiento.
+
 ## 1.13
 
 - El menú del launcher hace scroll vertical con foco o arrastre cuando las filas no caben, y muestra una barra de posición.

@@ -43,7 +43,6 @@ public class LauncherActivity extends Activity {
   private static final String PERF = "perf";
   private static final String PROBE = "probe";
   private static final String MATCH = "match_test";
-  private static final String MSAA2X = "msaa2x";
   private static final String SPANISH = "spanish";
   private static final String STORAGE = "/storage/emulated/0";
 
@@ -445,7 +444,6 @@ public class LauncherActivity extends Activity {
     args.add("--kernel.user_language=" + (flag(SPANISH, true) ? 5 : 9));
     args.add("--gpu.xenos.present_letterbox=" + flag(ASPECT, true));
     args.add("--gpu.xenos.readback_resolve=" + (flag(LAZY, false) ? "lazy" : "fast"));
-    args.add("--gpu.xenos.native_2x_msaa=" + flag(MSAA2X, true));
     args.add("--hid.pad_map=" + padMap());
     args.add("--apu.mute=" + !flag(SOUND, true));
     args.add("--hid.vibration=" + flag(VIBRATION, true));
@@ -591,7 +589,6 @@ public class LauncherActivity extends Activity {
         rows.add(toggle("Registrar rendimiento", PERF, true, "Sí", "No"));
         rows.add(toggle("Prueba de píxeles", PROBE, false, "Sí", "No"));
         rows.add(toggle("Prueba de partido (600 cuadros)", MATCH, false, "Sí", "No"));
-        rows.add(toggle("MSAA 2x nativo", MSAA2X, true, "Sí", "No"));
         rows.add(new Row("Controles", null, () -> {
           screen = Screen.CONTROLS;
           focus = 0;
