@@ -1,5 +1,10 @@
 # Versiones
 
+## 1.13
+
+- El menú del launcher hace scroll vertical con foco o arrastre cuando las filas no caben, y muestra una barra de posición.
+- El orden de mandos configurado (`pad_map`) se aplica también al launcher: confirmar, atrás y direcciones, con las etiquetas de los botones en las pistas.
+
 ## 1.12
 
 - Nueva opción «MSAA 2x nativo» en Configuraciones (activada por defecto) para comparar el coste de la pasada principal con y sin MSAA 2x nativo (`gpu.xenos.native_2x_msaa`).

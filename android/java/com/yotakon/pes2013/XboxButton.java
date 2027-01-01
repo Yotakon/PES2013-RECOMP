@@ -37,7 +37,11 @@ final class XboxButton {
         paint);
     paint.setColor(0xFFFFFFFF);
     paint.setTypeface(Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD));
-    paint.setTextSize(radius * 1.35f);
+    float textSize = radius * 1.35f;
+    if (button.length() > 1 && !START.equals(button)) {
+      textSize = radius * (button.length() <= 2 ? 0.95f : 0.65f);
+    }
+    paint.setTextSize(textSize);
     paint.setTextAlign(Paint.Align.CENTER);
     if (START.equals(button)) {
       // A triangle made of thin bars: not every font has the symbol.

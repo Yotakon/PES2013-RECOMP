@@ -208,6 +208,32 @@ public class LauncherActivity extends Activity {
     return map.length() == PAD.length ? map : PAD_DEFAULT;
   }
 
+  // Physical button label currently assigned to a game button (0 A, 1 B, ...).
+  private String padLabel(int game) {
+    int physical = padMap().charAt(game) - 'a';
+    return physical >= 0 && physical < PAD.length ? PAD[physical] : PAD[game];
+  }
+
+  private int physicalIndex(int keyCode) {
+    for (int i = 0; i < PAD_KEYS.length; i++) {
+      if (PAD_KEYS[i] == keyCode) {
+        return i;
+      }
+    }
+    return -1;
+  }
+
+  // Game button (0..15) produced by a physical button in the launcher's pad map.
+  private int gameForPhysical(int physical) {
+    String map = padMap();
+    for (int game = 0; game < map.length(); game++) {
+      if (map.charAt(game) - 'a' == physical) {
+        return game;
+      }
+    }
+    return -1;
+  }
+
   // One line per game button, with the physical button that gives it.
   private Row binding(int game) {
     int physical = padMap().indexOf('a' + game);
@@ -639,38 +665,53 @@ public class LauncherActivity extends Activity {
     view.invalidate();
   }
 
-  private boolean key(int code) {
+  private boolean gameKey(int game) {
     int columns = screen == Screen.MENU || screen == Screen.CONTROLS ? 2 : 1;
-    switch (code) {
-      case KeyEvent.KEYCODE_DPAD_UP:
+    switch (game) {
+      case 12:  // game D-pad up
         move(-columns);
         return true;
-      case KeyEvent.KEYCODE_DPAD_DOWN:
+      case 13:  // game D-pad down
         move(columns);
         return true;
-      case KeyEvent.KEYCODE_DPAD_LEFT:
+      case 14:  // game D-pad left
         if (columns > 1) {
           move(-1);
         }
         return true;
-      case KeyEvent.KEYCODE_DPAD_RIGHT:
+      case 15:  // game D-pad right
         if (columns > 1) {
           move(1);
         }
         return true;
-      case KeyEvent.KEYCODE_BUTTON_A:
-      case KeyEvent.KEYCODE_DPAD_CENTER:
-      case KeyEvent.KEYCODE_ENTER:
+      case 0:   // game A
         activate(rows(), focus);
         return true;
-      case KeyEvent.KEYCODE_BUTTON_B:
-      case KeyEvent.KEYCODE_BACK:
+      case 1:   // game B
         goBack();
         view.invalidate();
         return true;
       default:
         return false;
     }
+  }
+
+  private boolean key(int code) {
+    if (code == KeyEvent.KEYCODE_BACK) {
+      goBack();
+      view.invalidate();
+      return true;
+    }
+    if (code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER) {
+      activate(rows(), focus);
+      return true;
+    }
+    int physical = physicalIndex(code);
+    if (physical >= 0) {
+      int game = gameForPhysical(physical);
+      return game >= 0 && gameKey(game);
+    }
+    return false;
   }
 
   @Override
@@ -710,11 +751,19 @@ public class LauncherActivity extends Activity {
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
     private final Bitmap photo;
     private final Bitmap logo;
+    private static final float VIEW_TOP = 214;
+    private static final float VIEW_BOTTOM = 850;
     private final List<RectF> boxes = new ArrayList<>();
     private float scale = 1;
     private float top;
     private int stickX;
     private int stickY;
+    private float listScroll;
+    private float maxScroll;
+    private Screen lastScreen;
+    private float touchDownY;
+    private float touchStartScroll;
+    private boolean dragging;
 
     private Bitmap image(String name) {
       int id = getResources().getIdentifier(name, "drawable", getPackageName());
@@ -737,6 +786,54 @@ public class LauncherActivity extends Activity {
       requestFocus();
     }
 
+    private float wrappedHeight(String value) {
+      paint.setTypeface(Typeface.SANS_SERIF);
+      paint.setTextSize(30);
+      int start = 0;
+      int lines = 0;
+      while (start < value.length()) {
+        int end = start + paint.breakText(value, start, value.length(), true, 748, null);
+        if (end < value.length()) {
+          int space = value.lastIndexOf(' ', end);
+          if (space > start) {
+            end = space + 1;
+          }
+        }
+        start = end;
+        lines++;
+      }
+      return lines * 40 + 26;
+    }
+
+    private void layoutRows(List<Row> rows) {
+      boxes.clear();
+      if (screen == Screen.MENU) {
+        for (int i = 0; i < rows.size(); i++) {
+          float x = 36 + (i % 2) * (TILE_WIDTH + 14);
+          float y = 252 + (i / 2) * (TILE_HEIGHT + 14);
+          boxes.add(new RectF(x, y, x + TILE_WIDTH, y + TILE_HEIGHT));
+        }
+      } else if (screen == Screen.CONTROLS) {
+        for (int i = 0; i < rows.size(); i++) {
+          float x = 36 + (i % 2) * 400;
+          float y = 230 + (i / 2) * 68;
+          boxes.add(new RectF(x, y, x + 386, y + 58));
+        }
+      } else {
+        float y = 236;
+        for (int i = 0; i < rows.size(); i++) {
+          Row row = rows.get(i);
+          if (row.action == null) {
+            boxes.add(new RectF());
+            y += wrappedHeight(row.label);
+          } else {
+            boxes.add(new RectF(36, y, 822, y + 74));
+            y += 84;
+          }
+        }
+      }
+    }
+
     @Override
     protected void onDraw(Canvas canvas) {
       canvas.drawColor(0xFF02060F);
@@ -751,23 +848,47 @@ public class LauncherActivity extends Activity {
       draw(canvas, logo, new RectF(33, 36, 553, 206));
 
       List<Row> rows = rows();
-      boxes.clear();
+      if (lastScreen != screen) {
+        lastScreen = screen;
+        listScroll = 0;
+      }
+      layoutRows(rows);
+      if (screen != Screen.MENU) {
+        float contentBottom = 236;
+        for (int i = 0; i < rows.size(); i++) {
+          Row row = rows.get(i);
+          contentBottom = row.action == null ? contentBottom + wrappedHeight(row.label)
+              : contentBottom + 84;
+        }
+        maxScroll = Math.max(0, contentBottom - VIEW_BOTTOM);
+        listScroll = Math.max(0, Math.min(listScroll, maxScroll));
+        if (focus >= 0 && focus < boxes.size() && !boxes.get(focus).isEmpty()) {
+          RectF focused = boxes.get(focus);
+          if (focused.top < VIEW_TOP + listScroll) {
+            listScroll = Math.max(0, focused.top - VIEW_TOP);
+          }
+          if (focused.bottom > VIEW_BOTTOM + listScroll) {
+            listScroll = Math.min(maxScroll, focused.bottom - VIEW_BOTTOM);
+          }
+        }
+      } else {
+        maxScroll = 0;
+        listScroll = 0;
+      }
+
+      canvas.save();
+      if (screen != Screen.MENU) {
+        canvas.clipRect(0, VIEW_TOP, WIDTH, VIEW_BOTTOM);
+        canvas.translate(0, -listScroll);
+      }
       if (screen == Screen.MENU) {
         for (int i = 0; i < rows.size(); i++) {
-          float x = 36 + (i % 2) * (TILE_WIDTH + 14);
-          float y = 252 + (i / 2) * (TILE_HEIGHT + 14);
-          RectF box = new RectF(x, y, x + TILE_WIDTH, y + TILE_HEIGHT);
-          boxes.add(box);
-          drawTile(canvas, i, rows.get(i).label, box);
+          drawTile(canvas, i, rows.get(i).label, boxes.get(i));
         }
         glow(canvas, boxes.get(focus), 30);
       } else if (screen == Screen.CONTROLS) {
         for (int i = 0; i < rows.size(); i++) {
-          float x = 36 + (i % 2) * 400;
-          float y = 230 + (i / 2) * 68;
-          RectF box = new RectF(x, y, x + 386, y + 58);
-          boxes.add(box);
-          drawRow(canvas, rows.get(i), box, i == focus);
+          drawRow(canvas, rows.get(i), boxes.get(i), i == focus);
         }
       } else {
         float y = 236;
@@ -775,14 +896,23 @@ public class LauncherActivity extends Activity {
           Row row = rows.get(i);
           if (row.action == null) {
             y = drawWrapped(canvas, row.label, y);
-            boxes.add(new RectF());
           } else {
-            RectF box = new RectF(36, y, 822, y + 74);
-            boxes.add(box);
-            drawRow(canvas, row, box, i == focus);
+            drawRow(canvas, row, boxes.get(i), i == focus);
             y += 84;
           }
         }
+      }
+      canvas.restore();
+
+      if (screen != Screen.MENU && maxScroll > 0) {
+        float track = VIEW_BOTTOM - VIEW_TOP;
+        float total = track + maxScroll;
+        float thumb = Math.max(42, track * track / total);
+        float pos = VIEW_TOP + (track - thumb) * (listScroll / maxScroll);
+        paint.setColor(0x553F5E8C);
+        canvas.drawRoundRect(new RectF(856, VIEW_TOP, 866, VIEW_BOTTOM), 5, 5, paint);
+        paint.setColor(0xCC6FB6FF);
+        canvas.drawRoundRect(new RectF(854, pos, 868, pos + thumb), 7, 7, paint);
       }
 
       paint.setTypeface(Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD_ITALIC));
@@ -794,8 +924,8 @@ public class LauncherActivity extends Activity {
       paint.setColor(0xFFC4CAD6);
       canvas.drawText("Confirmar", 92, 917, paint);
       canvas.drawText("Atrás", 256, 917, paint);
-      XboxButton.draw(canvas, paint, "A", 70, 909, 14);
-      XboxButton.draw(canvas, paint, "B", 234, 909, 14);
+      XboxButton.draw(canvas, paint, padLabel(0), 70, 909, 14);
+      XboxButton.draw(canvas, paint, padLabel(1), 234, 909, 14);
       canvas.restore();
     }
 
@@ -907,16 +1037,41 @@ public class LauncherActivity extends Activity {
 
     @Override
     public boolean onTouchEvent(MotionEvent event) {
+      float x = event.getX() / scale;
+      float y = (event.getY() - top) / scale;
+      if (event.getAction() == MotionEvent.ACTION_DOWN) {
+        touchDownY = y;
+        touchStartScroll = listScroll;
+        dragging = false;
+        return true;
+      }
+      if (event.getAction() == MotionEvent.ACTION_MOVE && screen != Screen.MENU && capturing < 0) {
+        float dy = touchDownY - y;
+        if (Math.abs(dy) > 12) {
+          dragging = true;
+        }
+        if (dragging) {
+          listScroll = Math.max(0, Math.min(maxScroll, touchStartScroll + dy));
+          invalidate();
+        }
+        return true;
+      }
       if (event.getAction() == MotionEvent.ACTION_UP) {
-        float x = event.getX() / scale;
-        float y = (event.getY() - top) / scale;
+        if (dragging) {
+          dragging = false;
+          return true;
+        }
         if (capturing >= 0) {
           endCapture();
           return true;
         }
+        if (screen != Screen.MENU && (y < VIEW_TOP || y > VIEW_BOTTOM)) {
+          return true;
+        }
+        float contentY = screen == Screen.MENU ? y : y + listScroll;
         List<Row> rows = rows();
         for (int i = 0; i < boxes.size(); i++) {
-          if (boxes.get(i).contains(x, y)) {
+          if (boxes.get(i).contains(x, contentY)) {
             activate(rows, i);
             break;
           }
