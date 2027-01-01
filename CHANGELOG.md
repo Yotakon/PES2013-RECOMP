@@ -1,5 +1,9 @@
 # Versiones
 
+## 1.12
+
+- Nueva opción «MSAA 2x nativo» en Configuraciones (activada por defecto) para comparar el coste de la pasada principal con y sin MSAA 2x nativo (`gpu.xenos.native_2x_msaa`).
+
 ## 1.11
 
 - Instrumento de rendimiento: `logs/partido.csv` guarda 600 cuadros desde la primera pasada principal de partido con copias/lecturas, esperas de fences, resolución y creación de pipelines; nueva opción «Prueba de partido (600 cuadros)».

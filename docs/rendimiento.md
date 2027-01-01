@@ -1,6 +1,13 @@
 # Rendimiento de PES 2013 Recomp (Adreno 650)
 
-Base medida en partido estable (3.200-5.099): ~10-11 fps, `frame_us` ~92 ms, GPU ~67 ms:
+Medido con `Prueba de partido` (600 cuadros, APK 1.11, `logs/partido.csv`): tramo final 510-599
+a 18,4 fps (54,4 ms), GPU 53,6 ms: `draw` 23,5 (pasada 640/1/736 ~15,5 ms), `edram` 14,3,
+`resolve` 9,7, `texture` 5,0, `upload` 0,6; 17 copias/cuadro con 67,5 MB de readback, todas
+`readback_previous`, y `readback_wait` 26,7 ms que coincide con `gpu_wait` 26,5 ms. El arranque
+(cuadros 60-209) va a 8,6 fps (116,5 ms) con 75 copias/cuadro. `placeholder_draws` y
+`skipped_frames` son 0 en todo el partido.
+
+Base anterior en partido estable (3.200-5.099): ~10-11 fps, `frame_us` ~92 ms, GPU ~67 ms:
 `gpu_draw_us` 43,8, `gpu_resolve_us` 10,0, `gpu_edram_transfer_us` 6,8, `gpu_texture_us` 5,3,
 `gpu_upload_us` 1,2. De `gpu_draw_us`, 32 ms son la pasada principal de partido
 (pitch 640, MSAA 2x, color base 736; dos mosaicos). `gameThread` va al 52% (1286 esperas/s) y el
